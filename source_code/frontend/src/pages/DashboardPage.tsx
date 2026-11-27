@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { AlertTriangle, CheckCircle2, FlaskConical, Shield, User } from "lucide-react";
+import { AlertTriangle, FlaskConical, Shield, User } from "lucide-react";
 import { Link } from "react-router-dom";
 import { api } from "../lib/api";
 import type { DashboardSummary } from "../types";
@@ -9,11 +9,6 @@ import { MetricCard } from "../components/ui/MetricCard";
 import { PageHeader } from "../components/ui/PageHeader";
 import { EmptyState } from "../components/ui/EmptyState";
 import { formatDate } from "../lib/format";
-
-const GLOBAL_CARDS = [
-  { key: "total_equipment", label: "Total Equipment", tone: "blue" as const, icon: FlaskConical, trend: "Across all registered plants" },
-  { key: "active_equipment", label: "Active Equipment", tone: "green" as const, icon: CheckCircle2, trend: "Ready for access requests" },
-];
 
 const MY_CARDS = [
   { key: "user_uam_requests", label: "My Requests", tone: "purple" as const, icon: Shield, trend: "User access requests" },
@@ -35,7 +30,7 @@ export function DashboardPage() {
   if (!summary) return (
     <div className="space-y-8">
       <div className="skeleton h-16 w-72" />
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{Array.from({ length: 5 }).map((_, i) => <div key={i} className="skeleton h-40" />)}</div>
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{Array.from({ length: 3 }).map((_, i) => <div key={i} className="skeleton h-40" />)}</div>
       <div className="skeleton h-80" />
     </div>
   );
@@ -53,15 +48,6 @@ export function DashboardPage() {
           </p>
         </div>
       )}
-
-      <div>
-        <p className="mb-3 text-xs font-extrabold uppercase tracking-widest text-slate-400">Global metrics</p>
-        <div className="grid gap-4 sm:grid-cols-2">
-          {GLOBAL_CARDS.map((card, i) => (
-            <MetricCard key={card.key} label={card.label} value={summary[card.key as keyof DashboardSummary] as number} tone={card.tone} icon={card.icon} trend={card.trend} index={i} />
-          ))}
-        </div>
-      </div>
 
       <div>
         <p className="mb-3 text-xs font-extrabold uppercase tracking-widest text-slate-400">My activity</p>
