@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Search, Upload, UserMinus, Unlock, Pencil, Power, Eye, Printer, Download } from "lucide-react";
+import { Search, Upload, UserMinus, Unlock, Pencil, Power, Eye, Printer, Download, RotateCcw, Smartphone } from "lucide-react";
 import { Link } from "react-router-dom";
 import { api } from "../lib/api";
 import type { User, UserAccess } from "../types";
@@ -71,6 +71,13 @@ const emptyForm: FormState = {
   password: "",
 };
 
+const STATUS_FILTER_LABELS: Record<string, string> = { true: "Active", locked: "Active – Locked", false: "Inactive" };
+
+/** Active / Active – Locked / Inactive */
+function statusLabel(u: User): string {
+  return !u.active ? "Inactive" : u.locked ? "Active – Locked" : "Active";
+}
+
 export function UserManagementPage() {
   const { showToast } = useToast();
   const [items, setItems] = useState<User[]>([]);
@@ -84,6 +91,7 @@ export function UserManagementPage() {
 
   // Confirm toggle dialog
   const [confirmToggle, setConfirmToggle] = useState<User | null>(null);
+  const [confirmTotpReset, setConfirmTotpReset] = useState<User | null>(null);
 
   // Bulk deactivation
   const [bulkTarget, setBulkTarget] = useState<User | null>(null);
@@ -108,7 +116,8 @@ export function UserManagementPage() {
       .finally(() => setAccessLoading(false));
   };
 
-  const reportTitle = filters.active === "true" ? "Active User List" : filters.active === "false" ? "Inactive User List" : "User List";
+  const reportTitle = filters.active === "true" ? "Active User List" : filters.active === "locked" ? "Active – Locked User List"
+    : filters.active === "false" ? "Inactive User List" : "User List";
   const exportUsers = () => {
     downloadCsv(
       `${reportTitle.toLowerCase().replace(/ /g, "-")}-${new Date().toISOString().split("T")[0]}.csv`,
@@ -116,7 +125,7 @@ export function UserManagementPage() {
       filtered.map((u) => [
         u.employee_id, u.name, u.email, u.department, (u.plants?.length ? u.plants : [u.plant]).join("; "),
         ROLE_LABELS[u.role] ?? u.role, u.auth_source === "DIRECTORY" ? "AD / ERP" : "Local",
-        u.active ? (u.locked ? "Active (locked)" : "Active") : "Inactive",
+        statusLabel(u),
       ]),
     );
   };
@@ -132,7 +141,7 @@ export function UserManagementPage() {
     api.listUsers({
       role: filters.role || undefined,
       plant: filters.plant || undefined,
-      active: filters.active === "" ? undefined : filters.active === "true",
+      active: filters.active === "" ? undefined : filters.active !== "false",
     })
       .then(setItems)
       .catch((err) => showToast(err instanceof Error ? err.message : "Failed to load users", "error"))
@@ -164,6 +173,19 @@ export function UserManagementPage() {
     } finally { setImportBusy(false); }
   };
 
+  const doResetAuthenticator = async () => {
+    const user = confirmTotpReset;
+    if (!user) return;
+    setConfirmTotpReset(null);
+    try {
+      await api.resetAuthenticator(user.employee_id);
+      showToast(`Authenticator reset for ${user.employee_id}. They can set up Google Authenticator again in the Password Vault.`);
+      load();
+    } catch (err) { showToast(err instanceof Error ? err.message : "Reset failed", "error"); }
+  };
+
+  const resetFilters = () => { setSearch(""); setFilters({ role: "", plant: "", active: "" }); };
+
   const handleUnlock = async (user: User) => {
     try { await api.unlockUser(user.employee_id); showToast(`${user.employee_id} unlocked.`); load(); }
     catch (err) { showToast(err instanceof Error ? err.message : "Unlock failed", "error"); }
@@ -171,15 +193,18 @@ export function UserManagementPage() {
 
   // Client-side search on name/id/email/dept
   const filtered = useMemo(() => {
-    if (!search.trim()) return items;
+    // Active vs Active – Locked is split here (the API filters active / inactive only)
+    const byStatus = filters.active === "true" ? items.filter((u) => !u.locked)
+      : filters.active === "locked" ? items.filter((u) => u.locked) : items;
+    if (!search.trim()) return byStatus;
     const s = search.toLowerCase();
-    return items.filter((u) =>
+    return byStatus.filter((u) =>
       u.name.toLowerCase().includes(s) ||
       u.employee_id.toLowerCase().includes(s) ||
       u.email.toLowerCase().includes(s) ||
       u.department.toLowerCase().includes(s)
     );
-  }, [items, search]);
+  }, [items, search, filters.active]);
 
   const openCreate = () => { setEditingId(null); setForm(emptyForm); setModalOpen(true); };
 
@@ -261,7 +286,7 @@ export function UserManagementPage() {
       filters={{
         Role: filters.role ? ROLE_LABELS[filters.role] ?? filters.role : "",
         Plant: filters.plant,
-        Status: filters.active === "true" ? "Active" : filters.active === "false" ? "Inactive" : "",
+        Status: STATUS_FILTER_LABELS[filters.active] ?? "",
         Search: search,
       }}
     >
@@ -280,31 +305,40 @@ export function UserManagementPage() {
       />
       </div>
 
-      <div className="no-print surface flex flex-col gap-3 p-4 sm:flex-row sm:items-center flex-wrap">
-        <div className="relative flex-1 min-w-[200px]">
+      {/* R-04: search, role, plant and status filters in one row */}
+      <div data-testid="filters-row" className="no-print surface flex flex-wrap items-center gap-3 p-4 xl:flex-nowrap">
+        <div className="relative min-w-[220px] flex-1">
           <Search size={16} className="absolute left-3 top-3 text-slate-400" />
-          <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search by name, ID, email, department..." className="pl-9" />
+          <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search by name, ID, email, department..." className="pl-9" aria-label="Search" />
         </div>
-        <Select value={filters.role} onChange={(e) => setFilters({ ...filters, role: e.target.value })}>
-          <option value="">All Roles</option>
-          {FILTER_ROLE_OPTIONS.map((r) => <option key={r} value={r}>{ROLE_LABELS[r] ?? r}</option>)}
-        </Select>
-        <Select value={filters.plant} onChange={(e) => setFilters({ ...filters, plant: e.target.value })}>
-          <option value="">All Plants</option>
-          {PLANT_OPTIONS.map((p) => <option key={p} value={p}>{p}</option>)}
-        </Select>
-        <Select value={filters.active} onChange={(e) => setFilters({ ...filters, active: e.target.value })}>
-          <option value="">All Status</option>
-          <option value="true">Active</option>
-          <option value="false">Inactive</option>
-        </Select>
-        <Badge tone="blue">{filtered.length} shown</Badge>
-        <div className="ml-auto flex gap-2">
+        <div className="w-full shrink-0 sm:w-44">
+          <Select value={filters.role} onChange={(e) => setFilters({ ...filters, role: e.target.value })} aria-label="Role">
+            <option value="">All Roles</option>
+            {FILTER_ROLE_OPTIONS.map((r) => <option key={r} value={r}>{ROLE_LABELS[r] ?? r}</option>)}
+          </Select>
+        </div>
+        <div className="w-full shrink-0 sm:w-36">
+          <Select value={filters.plant} onChange={(e) => setFilters({ ...filters, plant: e.target.value })} aria-label="Plant">
+            <option value="">All Plants</option>
+            {PLANT_OPTIONS.map((p) => <option key={p} value={p}>{p}</option>)}
+          </Select>
+        </div>
+        <div className="w-full shrink-0 sm:w-44">
+          <Select value={filters.active} onChange={(e) => setFilters({ ...filters, active: e.target.value })} aria-label="Status">
+            <option value="">All Status</option>
+            <option value="true">Active</option>
+            <option value="locked">Active – Locked</option>
+            <option value="false">Inactive</option>
+          </Select>
+        </div>
+        <Button variant="ghost" size="sm" onClick={resetFilters}><RotateCcw size={14} /> Reset</Button>
+        <Badge tone="blue" className="shrink-0">{filtered.length} shown</Badge>
+        <div className="flex shrink-0 gap-2 xl:ml-auto">
           <Button variant="secondary" size="sm" onClick={printReport} title="Print or save the filtered list as PDF"><Printer size={14} /> Print list</Button>
           <Button variant="secondary" size="sm" onClick={exportUsers}><Download size={14} /> Export list</Button>
         </div>
       </div>
-      <p className="print-only text-xs">Total: {filtered.length} users{filters.active ? ` (${filters.active === "true" ? "active" : "inactive"} only)` : ""}</p>
+      <p className="print-only text-xs">Total: {filtered.length} users{filters.active ? ` (${STATUS_FILTER_LABELS[filters.active]} only)` : ""}</p>
 
       <Modal
         open={!!bulkTarget}
@@ -352,7 +386,8 @@ export function UserManagementPage() {
                 ["Plants", (viewTarget.plants?.length ? viewTarget.plants : [viewTarget.plant]).join(", ")],
                 ["Role", ROLE_LABELS[viewTarget.role] ?? viewTarget.role],
                 ["Source", viewTarget.auth_source === "DIRECTORY" ? "AD / ERP" : "Local"],
-                ["Status", viewTarget.active ? (viewTarget.locked ? "Active (locked)" : "Active") : "Inactive"],
+                ["Status", statusLabel(viewTarget)],
+                ["Authenticator", viewTarget.totp_enabled ? "Set up" : "Not set up"],
               ].map(([label, value]) => (
                 <div key={label}>
                   <p className="text-[10px] font-extrabold uppercase tracking-widest text-slate-400">{label}</p>
@@ -432,11 +467,12 @@ export function UserManagementPage() {
               {
                 header: "Status",
                 render: (u) => (
-                  <div className="flex flex-wrap gap-1">
-                    <Badge tone={u.active ? "green" : "red"}>{u.active ? "Active" : "Inactive"}</Badge>
-                    {u.locked && <Badge tone="amber">Locked</Badge>}
-                  </div>
+                  <Badge tone={!u.active ? "red" : u.locked ? "amber" : "green"}>{statusLabel(u)}</Badge>
                 ),
+              },
+              {
+                header: "Authenticator",
+                render: (u) => <span className={u.totp_enabled ? "text-xs font-semibold text-green-700" : "text-xs text-slate-400"}>{u.totp_enabled ? "Set up" : "Not set up"}</span>,
               },
               {
                 header: "Actions",
@@ -451,6 +487,11 @@ export function UserManagementPage() {
                     {u.locked && (
                       <Button variant="secondary" size="sm" onClick={() => handleUnlock(u)} title="Unlock account"><Unlock size={13} /></Button>
                     )}
+                    {u.totp_enabled && (
+                      <Button variant="secondary" size="sm" onClick={() => setConfirmTotpReset(u)} title="Reset Google Authenticator (lost phone)" aria-label={`Reset authenticator for ${u.employee_id}`}>
+                        <Smartphone size={13} /> Reset authenticator
+                      </Button>
+                    )}
                     <Button variant="ghost" size="sm" onClick={() => { setBulkTarget(u); setBulkReason(""); }} title="Raise deactivation requests for all of this user's access" className="text-red-600 hover:bg-red-50 hover:text-red-700">
                       <UserMinus size={14} />
                     </Button>
@@ -461,6 +502,18 @@ export function UserManagementPage() {
           />
         )}
       </Card>
+
+      {confirmTotpReset && (
+        <ConfirmDialog
+          open={true}
+          title="Reset authenticator?"
+          message={`Reset Google Authenticator for ${confirmTotpReset.employee_id} (${confirmTotpReset.name})? Their current codes stop working and they must scan a new QR code before viewing vault passwords.`}
+          confirmLabel="Yes, reset"
+          danger
+          onConfirm={doResetAuthenticator}
+          onCancel={() => setConfirmTotpReset(null)}
+        />
+      )}
 
       {/* Confirm status toggle dialog */}
       {confirmToggle && (

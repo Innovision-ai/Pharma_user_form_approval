@@ -12,3 +12,5 @@ python-jose[cryptography]
 python-multipart
 cryptography
 python-dateutil
+pyotp
+segno

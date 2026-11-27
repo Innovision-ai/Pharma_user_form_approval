@@ -16,6 +16,8 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
+from app.constants import MODULE_GXP_IT
+from app.deps import require_module
 from app.timeutil import local_today
 from app.database import get_db
 from app.deps import get_current_user, get_current_plant, verify_current_password
@@ -23,7 +25,7 @@ from app.models import Equipment, PeriodicReviewEntry, PeriodicReviewHistory, Us
 from app.audit import log_audit
 from app.scheduling import first_periodic_review_due, next_due, overdue_details, require_not_future
 
-router = APIRouter(prefix="/api/periodic-review", tags=["periodic-review"])
+router = APIRouter(prefix="/api/periodic-review", tags=["periodic-review"], dependencies=[Depends(require_module(MODULE_GXP_IT))])
 
 
 def _active_validated_equipment(

@@ -6,6 +6,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
 
+from app.constants import MODULE_MASTER
+from app.deps import require_module
 from app.constants import (
     ROLE_ADMIN, ROLE_EMPLOYEE, ROLE_HOD, ROLE_INVENTORY_REQUESTOR, ROLE_IT, ROLE_QA,
     ASSET_STATUS_APPROVED, ASSET_STATUS_CANCELLED, ASSET_STATUS_CORRECTION,
@@ -18,7 +20,7 @@ from app.models import AssetCreationRequest, AuditLog, Equipment, User
 from app.numbering import next_year_code
 from app.schemas import AssetCreationAction, AssetCreationRequestCreate, AssetCreationRequestOut
 
-router = APIRouter(prefix="/api/asset-requests", tags=["asset-requests"])
+router = APIRouter(prefix="/api/asset-requests", tags=["asset-requests"], dependencies=[Depends(require_module(MODULE_MASTER))])
 
 OPEN_STATUSES = (ASSET_STATUS_CREATED, ASSET_STATUS_UNDER_REVIEW, ASSET_STATUS_CORRECTION,
                  ASSET_STATUS_UNDER_IT_REVIEW, ASSET_STATUS_UNDER_APPROVAL)

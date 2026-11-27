@@ -12,7 +12,8 @@ from app.constants import (
 from app.database import get_db
 from typing import Optional
 
-from app.deps import get_current_plant, get_current_user
+from app.deps import get_current_plant, get_current_user, get_session_modules, module_selected
+from app.constants import MODULE_FOLDER_REQUESTS, MODULE_USER_REQUESTS
 from app.models import AccessRequest, Equipment, UAMRequest, User
 from app.schemas import DashboardSummary
 
@@ -24,6 +25,7 @@ def get_summary(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
     token_plant: Optional[str] = Depends(get_current_plant),
+    modules: Optional[list[str]] = Depends(get_session_modules),
 ):
     from app.routers.password_vault import sweep_expiry_notifications
     from app.routers.uam_requests import _out as uam_out
@@ -87,6 +89,31 @@ def get_summary(
         )
     recent_uam = [uam_out(r) for r in uam_q.order_by(UAMRequest.created_at.desc()).limit(10).all()]
 
+    # D-02: distinct active equipment in this plant on which the user holds an active ID
+    from app.access import user_access
+    active_codes = {e.equipment_code for e in eq_q.filter(Equipment.active.is_(True)).all()}
+    equipment_accessed = len({a["equipment_code"] for a in user_access(db, employee_id=uid)
+                              if a["status"] == "Active" and a["equipment_code"] in active_codes})
+
+    # D-03/D-04: requests still pending, role-scoped (Admin: whole plant; others: waiting
+    # on me or raised by me), limited to the request modules open in this session
+    from app.routers.uam_requests import STAGE_LABELS
+    pend_q = db.query(UAMRequest).filter(UAMRequest.plant == plant,
+                                         UAMRequest.status.in_(list(STAGE_LABELS)))
+    if current_user.role != "ADMIN":
+        pend_q = pend_q.filter(
+            (UAMRequest.employee_id == uid)
+            | ((UAMRequest.reviewer_id == uid) & (UAMRequest.status == UAM_STATUS_PENDING_REVIEW))
+            | ((UAMRequest.department_approver_id == uid) & (UAMRequest.status == UAM_STATUS_PENDING_DEPARTMENT))
+            | ((UAMRequest.qa_approver_id == uid) & (UAMRequest.status == UAM_STATUS_PENDING_QA))
+            | ((UAMRequest.it_executor_id == uid) & (UAMRequest.status == UAM_STATUS_PENDING_EXECUTION))
+        )
+    if not module_selected(modules, MODULE_FOLDER_REQUESTS):
+        pend_q = pend_q.filter(UAMRequest.template != "FOLDER_PROJECT")
+    if not module_selected(modules, MODULE_USER_REQUESTS):
+        pend_q = pend_q.filter(UAMRequest.template == "FOLDER_PROJECT")
+    pending_review = [uam_out(r) for r in pend_q.order_by(UAMRequest.created_at.desc()).limit(25).all()]
+
     return DashboardSummary(
         total_equipment=total_equipment,
         active_equipment=active_equipment,
@@ -101,4 +128,6 @@ def get_summary(
         user_pending_actions=user_pending_actions,
         validation_alerts=validation_alerts,
         recent_uam_requests=recent_uam,
+        equipment_accessed=equipment_accessed,
+        pending_review_requests=pending_review,
     )

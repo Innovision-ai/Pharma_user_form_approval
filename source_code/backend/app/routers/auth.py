@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app import password_policy
 from app.audit import log_audit
+from app.constants import MODULE_LABELS, MODULES, ROLE_MODULES
 from app.auth import ACCESS_TOKEN_EXPIRE_MINUTES, Token, create_access_token, verify_password
 from app.database import get_db
 from app.deps import get_current_user, verify_current_password
@@ -24,9 +25,11 @@ class _LoginForm(OAuth2PasswordRequestForm):
         username: str = Form(...),
         password: str = Form(...),
         plant: Optional[str] = Form(None),
+        modules: Optional[str] = Form(None),  # comma-separated module codes
     ):
         super().__init__(username=username, password=password)
         self.plant = plant
+        self.modules = modules
 
 
 @router.post("/api/auth/login", response_model=Token)
@@ -83,6 +86,17 @@ def login_for_access_token(
     claims = {"sub": user.employee_id}
     if plant:
         claims["plant"] = plant
+    # Modules opened for this session (only those the role allows)
+    if form_data.modules is not None:
+        allowed = ROLE_MODULES.get(user.role, [])
+        chosen = [m.strip() for m in form_data.modules.split(",") if m.strip()]
+        if not chosen:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Select at least one module")
+        not_allowed = [m for m in chosen if m not in allowed]
+        if not_allowed:
+            raise HTTPException(status.HTTP_403_FORBIDDEN,
+                                f"User {user.employee_id} cannot open: {', '.join(not_allowed)}")
+        claims["modules"] = [m for m in MODULES if m in chosen]
     access_token = create_access_token(
         data=claims, expires_delta=timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
     )
@@ -94,9 +108,12 @@ def list_login_plants(employee_id: str, db: Session = Depends(get_db)):
     """Plants a username may log in to (used by the login page plant selector).
     Unknown users get the default plant list so usernames are not disclosed."""
     user = db.query(User).filter(User.employee_id == employee_id).first()
-    if not user:
-        return {"plants": []}
-    return {"plants": user.plants_list()}
+    if not user or not user.active:
+        return {"plants": [], "modules": []}
+    return {
+        "plants": user.plants_list(),
+        "modules": [{"code": m, "label": MODULE_LABELS[m]} for m in ROLE_MODULES.get(user.role, [])],
+    }
 
 
 class VerifyIn(BaseModel):

@@ -4,6 +4,8 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
+from app.constants import MODULE_MASTER
+from app.deps import require_module
 from app.timeutil import local_today
 from app.database import get_db
 from app.deps import get_current_user, get_optional_plant, require_role
@@ -194,7 +196,7 @@ FIELD_LABELS = {
 }
 
 
-@router.post("", response_model=EquipmentOut, status_code=status.HTTP_201_CREATED)
+@router.post("", response_model=EquipmentOut, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_module(MODULE_MASTER))])
 def create_equipment(
     payload: EquipmentCreate,
     db: Session = Depends(get_db),
@@ -238,7 +240,7 @@ def get_equipment(code: str, db: Session = Depends(get_db)):
     return _get_or_404(db, code)
 
 
-@router.put("/{code}", response_model=EquipmentOut)
+@router.put("/{code}", response_model=EquipmentOut, dependencies=[Depends(require_module(MODULE_MASTER))])
 def update_equipment(
     code: str,
     payload: EquipmentUpdate,
@@ -280,7 +282,7 @@ def update_equipment(
     return item
 
 
-@router.patch("/{code}/status", response_model=EquipmentOut)
+@router.patch("/{code}/status", response_model=EquipmentOut, dependencies=[Depends(require_module(MODULE_MASTER))])
 def toggle_equipment_status(
     code: str,
     payload: StatusToggle,

@@ -1,6 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, setToken } from "../lib/api";
-import type { User } from "../types";
+import type { ModuleCode, User } from "../types";
+
+const ACTIVE_MODULE_KEY = "pharma-active-module";
 
 /** Auto log off after this many minutes without mouse / keyboard activity. */
 const IDLE_TIMEOUT_MINUTES = 15;
@@ -10,7 +12,12 @@ interface AuthContextValue {
   /** Plant chosen at login; every page shows only this plant's data. */
   plant: string | null;
   loading: boolean;
-  login: (username: string, password: string, plant: string) => Promise<void>;
+  /** Modules opened at login (sidebar, routes and switcher show only these) */
+  selectedModules: ModuleCode[];
+  /** Module whose menu is shown; switching does not log out */
+  activeModule: ModuleCode | null;
+  setActiveModule: (module: ModuleCode) => void;
+  login: (username: string, password: string, plant: string, modules: ModuleCode[]) => Promise<void>;
   logout: () => void;
   refreshUser: () => Promise<void>;
 }
@@ -20,6 +27,8 @@ const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
+  const [activeModule, setActiveModuleState] = useState<ModuleCode | null>(
+    () => (localStorage.getItem(ACTIVE_MODULE_KEY) as ModuleCode | null) || null);
   const idleTimer = useRef<number | undefined>(undefined);
 
   useEffect(() => {
@@ -40,16 +49,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     })();
   }, []);
 
-  const login = async (username: string, password: string, plant: string) => {
-    const { access_token } = await api.login(username, password, plant);
+  const setActiveModule = useCallback((module: ModuleCode) => {
+    setActiveModuleState(module);
+    localStorage.setItem(ACTIVE_MODULE_KEY, module);
+  }, []);
+
+  const login = async (username: string, password: string, plant: string, modules: ModuleCode[]) => {
+    const { access_token } = await api.login(username, password, plant, modules);
     setToken(access_token);
     const user = await api.whoAmI();
+    setActiveModule((user.selected_modules ?? modules)[0]);
     setCurrentUser(user);
   };
 
   const logout = useCallback(() => {
     setToken(null);
     setCurrentUser(null);
+    localStorage.removeItem(ACTIVE_MODULE_KEY);
+    setActiveModuleState(null);
   }, []);
 
   const refreshUser = async () => setCurrentUser(await api.whoAmI());
@@ -75,10 +92,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [currentUser, logout]);
 
   const plant = currentUser ? currentUser.selected_plant ?? currentUser.plant : null;
+  const selectedModules = currentUser?.selected_modules ?? [];
+  // Fall back to the first opened module if the stored one is not open in this session
+  const effectiveModule = activeModule && selectedModules.includes(activeModule) ? activeModule : selectedModules[0] ?? null;
 
   return (
     <AuthContext.Provider
-      value={{ currentUser, plant, loading, login, logout, refreshUser }}
+      value={{ currentUser, plant, loading, selectedModules, activeModule: effectiveModule, setActiveModule, login, logout, refreshUser }}
     >
       {children}
     </AuthContext.Provider>

@@ -1,45 +1,20 @@
 import { useEffect } from "react";
 import { NavLink } from "react-router-dom";
-import {
-  Bell,
-  Calendar,
-  ClipboardCheck,
-  ClipboardList,
-  Database,
-  FileClock,
-  FlaskConical,
-  Gauge,
-  HardDrive,
-  Key,
-  LayoutDashboard,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Users,
-  Wrench,
-  X,
-} from "lucide-react";
+import { PanelLeftClose, PanelLeftOpen, X } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
 import { cn } from "../../lib/cn";
-import type { Role } from "../../types";
+import { MODULE_DEFS, moduleDef, navFor, type NavItem } from "../../lib/modules";
+import type { ModuleCode, Role } from "../../types";
 
-type Icon = typeof Gauge;
-export interface NavItem { to: string; label: string; icon: Icon; roles?: Role[] }
+export type { NavItem };
 
-/** Left menu, in the order agreed with the client (testing sheet). */
-export const NAV_ITEMS: NavItem[] = [
-  { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
-  { to: "/equipment", label: "Equipment Master", icon: FlaskConical, roles: ["ADMIN"] },
-  { to: "/asset-requests", label: "Asset Requests", icon: Database },
-  { to: "/inventory", label: "Inventory Report", icon: ClipboardList, roles: ["ADMIN"] },
-  { to: "/uam/requests", label: "Requests", icon: ClipboardCheck },
-  { to: "/periodic-review", label: "Periodic Review Management", icon: Calendar, roles: ["IT", "ADMIN"] },
-  { to: "/preventive-maintenance", label: "Preventive Maintenance Management", icon: Wrench, roles: ["IT", "ADMIN"] },
-  { to: "/backup-schedule", label: "Backup Schedule Management", icon: HardDrive, roles: ["IT", "ADMIN"] },
-  { to: "/vault", label: "Password Vault", icon: Key },
-  { to: "/users", label: "User Management", icon: Users, roles: ["ADMIN"] },
-  { to: "/audit", label: "Audit Trail", icon: FileClock },
-  { to: "/notifications", label: "Notifications", icon: Bell },
-];
+/** Every menu entry of the modules opened in this session (workspace search). */
+export function navItemsFor(modules: ModuleCode[], role: Role): NavItem[] {
+  const seen = new Set<string>();
+  return MODULE_DEFS.filter((m) => modules.includes(m.code))
+    .flatMap((m) => navFor(m.code, role))
+    .filter((n) => (seen.has(n.to) ? false : (seen.add(n.to), true)));
+}
 
 interface SidebarProps {
   collapsed: boolean;
@@ -49,7 +24,7 @@ interface SidebarProps {
 }
 
 export function Sidebar({ collapsed, mobileOpen, onClose, onToggle }: SidebarProps) {
-  const { currentUser } = useAuth();
+  const { currentUser, activeModule } = useAuth();
   useEffect(() => {
     const handleKey = (event: KeyboardEvent) => event.key === "Escape" && onClose();
     window.addEventListener("keydown", handleKey);
@@ -57,7 +32,7 @@ export function Sidebar({ collapsed, mobileOpen, onClose, onToggle }: SidebarPro
   }, [onClose]);
   if (!currentUser) return null;
 
-  const visibleItems = NAV_ITEMS.filter((item) => !item.roles || item.roles.includes(currentUser.role));
+  const visibleItems = activeModule ? navFor(activeModule, currentUser.role) : [];
 
   return (
     <>
@@ -82,7 +57,7 @@ export function Sidebar({ collapsed, mobileOpen, onClose, onToggle }: SidebarPro
 
         {/* Nav items */}
         <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-5">
-          <p className={cn("mb-3 px-3 text-[10px] font-extrabold uppercase tracking-[0.18em] text-slate-400", collapsed && "lg:text-center lg:px-0")}>{collapsed ? "•" : "Workspace"}</p>
+          <p className={cn("mb-3 px-3 text-[10px] font-extrabold uppercase tracking-[0.18em] text-slate-400", collapsed && "lg:text-center lg:px-0")}>{collapsed ? "•" : activeModule ? moduleDef(activeModule).label : "Workspace"}</p>
           {visibleItems.map(({ to, label, icon: Icon }) => (
             <NavLink key={to} to={to} onClick={onClose} title={collapsed ? label : undefined} className={({ isActive }) => cn(
               "group relative flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition-all duration-200",

@@ -20,9 +20,12 @@ class UserOut(BaseModel):
     action_pin: str
     locked: bool = False
     auth_source: Optional[str] = None
+    totp_enabled: bool = False
     # Populated by /api/users/me only
     selected_plant: Optional[str] = None
     password_expired: bool = False
+    allowed_modules: list[str] = Field(default_factory=list)
+    selected_modules: list[str] = Field(default_factory=list)
 
     @field_validator("plants", mode="before")
     @classmethod
@@ -386,6 +389,9 @@ class UAMRequestOut(BaseModel):
     auto_deactivation_code: Optional[str] = None
     # True while a temporary password is waiting to be shown at acknowledgement (never the value)
     has_temp_password: bool = False
+    # Who / which stage the request currently waits on
+    pending_stage: Optional[str] = None
+    pending_with: Optional[str] = None
     created_at: datetime
     updated_at: datetime
 
@@ -570,7 +576,7 @@ class VaultEntryOut(BaseModel):
     owner_employee_id: str
     equipment_code: str
     equipment_name: str
-    password: str = ""  # decrypted, only shown to owner
+    password: str = ""  # never filled: revealed only through /reveal with an authenticator code
     created_date: date
     expiry_days: Optional[int] = None
     expiry_date: Optional[date] = None
@@ -595,6 +601,8 @@ class DashboardSummary(BaseModel):
     user_pending_actions: int = 0
     validation_alerts: int = 0
     recent_uam_requests: list[UAMRequestOut] = Field(default_factory=list)
+    equipment_accessed: int = 0
+    pending_review_requests: list[UAMRequestOut] = Field(default_factory=list)
 
 
 # ---------- Bulk Deactivation ----------

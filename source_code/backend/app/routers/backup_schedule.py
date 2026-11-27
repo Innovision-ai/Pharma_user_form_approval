@@ -18,13 +18,15 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
+from app.constants import MODULE_GXP_IT
+from app.deps import require_module
 from app.database import get_db
 from app.deps import get_current_user, get_current_plant, verify_current_password
 from app.models import BackupScheduleEntry, Equipment, User
 from app.audit import log_audit
 from app.scheduling import parse_utc, require_not_future_dt
 
-router = APIRouter(prefix="/api/backup-schedule", tags=["backup-schedule"])
+router = APIRouter(prefix="/api/backup-schedule", tags=["backup-schedule"], dependencies=[Depends(require_module(MODULE_GXP_IT))])
 
 
 def _active_backup_equipment(

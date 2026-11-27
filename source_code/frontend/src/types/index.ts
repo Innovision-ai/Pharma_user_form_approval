@@ -24,7 +24,15 @@ export interface User {
   auth_source?: string | null;
   selected_plant?: string | null;
   password_expired?: boolean;
+  /** Google Authenticator set up for the password vault */
+  totp_enabled?: boolean;
+  /** Modules the role may open / modules opened in this session (chosen at login) */
+  allowed_modules?: ModuleCode[];
+  selected_modules?: ModuleCode[];
 }
+
+export type ModuleCode = "user_requests" | "folder_requests" | "master" | "gxp_it" | "reports";
+export interface LoginModule { code: ModuleCode; label: string }
 
 export interface Equipment {
   equipment_code: string;
@@ -164,6 +172,10 @@ export interface DashboardSummary {
   user_pending_actions: number;
   validation_alerts: number;
   recent_uam_requests: UAMRequest[];
+  /** D-02 "No. of Equipment Accessed": distinct active equipment with active access */
+  equipment_accessed: number;
+  /** D-03: requests still pending, role-scoped (Admin: plant; others: waiting on me / raised by me) */
+  pending_review_requests: UAMRequest[];
 }
 
 export type UAMTemplate = "MANUFACTURING" | "QC" | "ERP" | "FOLDER_PROJECT";
@@ -205,6 +217,9 @@ export interface UAMRequest {
   auto_deactivation_code?: string | null;
   /** A temporary password is waiting to be shown at acknowledgement (never the value). */
   has_temp_password?: boolean;
+  /** Stage the request waits on ("Reviewer", "QA approver", "IT executor", ...) and that person's employee ID */
+  pending_stage?: string | null;
+  pending_with?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -212,7 +227,20 @@ export interface UAMRequest {
 /** Acknowledgement response: the temporary password, shown once. */
 export interface UAMAck extends UAMRequest { temporary_password?: string | null }
 
-export interface EquipmentHolder { employee_id: string; name: string; department?: string | null; user_id: string; role: string }
+export interface EquipmentHolder { employee_id: string; name: string; department?: string | null; user_id: string; role: string; status: "Active" | "Inactive" }
+
+/** Active / Inactive user report (Reports module) */
+export interface EquipmentUserReportSection {
+  equipment: {
+    equipment_code: string; name: string; plant: string; location?: string | null; system_type?: string | null;
+    system_id?: string | null; computer_system_id?: string | null; application_name?: string | null;
+    make?: string | null; model_name?: string | null; hostname?: string | null; ip_address?: string | null; active: boolean;
+  };
+  users: Array<{ sr_no: number; full_name: string; employee_id: string; user_id: string; role: string; status: "Active" | "Inactive" }>;
+  active_count: number;
+  inactive_count: number;
+}
+export interface EquipmentUserReport { plant: string; status: "active" | "inactive" | "all"; sections: EquipmentUserReportSection[] }
 
 export interface AttachmentInfo { id: number; filename: string; size: number; content_type: string }
 
@@ -247,6 +275,10 @@ export interface UAMEquipmentOption {
   department: string;
   allowed_roles: string[];
   has_user_id: boolean;
+  /** The signed-in user's own account on this equipment */
+  my_status: "none" | "active" | "inactive";
+  active_holders: number;
+  inactive_holders: number;
   computer_system_id?: string | null;
   hostname?: string | null;
   ip_address?: string | null;

@@ -27,6 +27,12 @@ class User(Base):
     password_changed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     password_history: Mapped[Optional[str]] = mapped_column(Text, nullable=True)  # JSON list of previous hashes
     auth_source: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)  # LOCAL | DIRECTORY
+    # Google Authenticator (TOTP) for the password vault; secret Fernet-encrypted
+    totp_secret_enc: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    totp_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    totp_last_step: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)  # replay protection
+    totp_failed: Mapped[int] = mapped_column(Integer, default=0)
+    totp_locked_until: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
 
     def plants_list(self) -> list[str]:
         base = [p.strip() for p in (self.plants or "").split(",") if p.strip()]

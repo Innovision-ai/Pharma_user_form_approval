@@ -5,6 +5,7 @@ import { Navigate, Outlet } from "react-router-dom";
 import { useAuth } from "../../context/AuthContext";
 import { Sidebar } from "./Sidebar";
 import { Topbar } from "./Topbar";
+import { RequireModule } from "./RequireModule";
 
 export function AppLayout() {
   const { currentUser, loading } = useAuth();
@@ -45,7 +46,7 @@ export function AppLayout() {
                   <button type="button" onClick={() => setPwOpen(true)} className="font-semibold underline">Change password</button>
                 </div>
               )}
-              <Outlet />
+              <RequireModule><Outlet /></RequireModule>
             </div>
           </main>
         </div>

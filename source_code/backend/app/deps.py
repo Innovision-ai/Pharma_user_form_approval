@@ -73,6 +73,37 @@ def get_optional_plant(
     return payload.get("plant") or None
 
 
+def get_session_modules(
+    token: Optional[str] = Depends(optional_oauth2_scheme),
+) -> Optional[list[str]]:
+    """Modules selected at login (token claim). None = token issued before modules
+    existed: no module restriction (backward compatible)."""
+    if not token:
+        return None
+    try:
+        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+    except JWTError:
+        return None
+    mods = payload.get("modules")
+    return list(mods) if isinstance(mods, list) else None
+
+
+def module_selected(modules: Optional[list[str]], module: str) -> bool:
+    return modules is None or module in modules
+
+
+def require_module(module: str):
+    """Route guard: the session must have opened `module` at login."""
+    def _check(modules: Optional[list[str]] = Depends(get_session_modules)) -> None:
+        if not module_selected(modules, module):
+            from app.constants import MODULE_LABELS
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN,
+                f"{MODULE_LABELS.get(module, module)} is not open in this session. Switch module or sign in again.",
+            )
+    return _check
+
+
 def verify_current_password(user: User, password: Optional[str]) -> None:
     """Re-authentication ("e-signature") check: raises 401 unless `password` is the
     logged-in user's account password (or their action PIN for legacy accounts)."""

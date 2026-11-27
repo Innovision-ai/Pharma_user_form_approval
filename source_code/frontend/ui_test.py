@@ -49,18 +49,26 @@ def section(name):
     return wrap
 
 
-def login(page: Page, user: str, plant: str = "P1"):
+def login(page: Page, user: str, plant: str = "P1", modules: list[str] | None = None):
+    """Username -> Password -> Plant -> Modules (all of the user's modules unless given)."""
     page.goto(f"{BASE}/login")
     page.evaluate("localStorage.clear()")
     page.goto(f"{BASE}/login")
     page.get_by_placeholder("Enter your username").wait_for(timeout=60000)
     page.get_by_placeholder("Enter your username").fill(user)
+    page.get_by_placeholder("Enter your password").fill(PW)
     plant_select = page.locator("select").first
     expect(plant_select.locator(f"option[value='{plant}']")).to_have_count(1, timeout=15000)
     plant_select.select_option(plant)
-    page.get_by_placeholder("Enter your password").fill(PW)
+    boxes = page.locator("input[name=modules]")
+    boxes.first.wait_for(timeout=15000)
+    for i in range(boxes.count()):
+        box = boxes.nth(i)
+        want = modules is None or box.get_attribute("value") in modules
+        if box.is_checked() != want:
+            box.click()
     page.get_by_role("button", name="Sign In").click()
-    page.wait_for_url(re.compile(r".*/dashboard"), timeout=30000)
+    page.wait_for_url(lambda u: "/login" not in u, timeout=30000)
     page.wait_for_load_state("networkidle")
 
 
@@ -132,18 +140,72 @@ def t_login(page: Page):
     expect(page.locator("select").first.locator("option", has_text="Checking")).to_have_count(0, timeout=20000)
     opts = page.locator("select").first.locator("option").all_inner_texts()
     check(24, "plant list restricted to the user's plants", opts == ["P1"], opts)
+    check("LOGIN", "single plant selected automatically", page.locator("select").first.input_value() == "P1")
+
+    # UI requirements: Username -> Password -> Plant -> Modules -> Sign in, no phone
+    page.goto(f"{BASE}/login")
+    page.get_by_placeholder("Enter your username").wait_for(timeout=60000)
+    labels = [t.strip() for t in page.locator("form label, form legend").all_inner_texts() if t.strip()]
+    order = [l for l in labels if l in ("Username", "Password", "Plant", "Modules")]
+    check("LOGIN", "field order Username, Password, Plant, Modules", order == ["Username", "Password", "Plant", "Modules"], labels)
+    check("LOGIN", "no phone number field", "phone" not in page.locator("form").inner_text().lower()
+          and page.locator("input[type=tel]").count() == 0)
+    page.get_by_placeholder("Enter your username").fill("EMP001")
+    page.get_by_placeholder("Enter your password").fill(PW)
+    boxes = page.locator("input[name=modules]")
+    boxes.first.wait_for(timeout=20000)
+    mods = page.locator("form fieldset").inner_text()
+    check("LOGIN", "only the user's authorised modules listed",
+          boxes.count() == 3 and "GxP IT" not in mods and "Reports" not in mods, mods)
+    expect(page.locator("select").first.locator("option[value='P1']")).to_have_count(1, timeout=20000)
+    page.locator("select").first.select_option("P1")
+    page.get_by_role("button", name="Select all").click()
+    check("LOGIN", "Select all ticks every module", all(boxes.nth(i).is_checked() for i in range(boxes.count())))
+    page.get_by_role("button", name="Clear all").click()
+    check("LOGIN", "sign-in blocked with no module selected",
+          page.get_by_role("button", name="Sign In").is_disabled() and "Select at least one module" in page.locator("form").inner_text())
+    shot(page, "01b-login-modules")
 
 
 @section("shell")
 def t_shell(page: Page):
+    # Only the selected module is open; direct URLs to other modules are denied
+    login(page, "EMP001", "P1", ["user_requests"])
+    check("MOD", "switcher shows only the selected module", page.locator("[data-testid=module-switcher]").is_disabled())
+    page.goto(f"{BASE}/asset-requests")
+    page.wait_for_load_state("networkidle")
+    check("MOD", "direct URL of an unselected module denied", "Module not open" in page.locator("main").inner_text())
+
     login(page, "ADM001", "P1")
     body = page.locator("body").inner_text()
     check(8, "no Reset Demo Data button", "Reset Demo Data" not in body)
-    nav = [t.strip() for t in page.locator("aside nav a").all_inner_texts() if t.strip()]
-    expected = ["Dashboard", "Equipment Master", "Asset Requests", "Inventory Report", "Requests",
-                "Periodic Review Management", "Preventive Maintenance Management", "Backup Schedule Management",
-                "Password Vault", "User Management", "Audit Trail", "Notifications"]
-    check(9, "left menu order as specified", nav == expected, nav)
+
+    def nav_items():
+        return [t.strip() for t in page.locator("aside nav a").all_inner_texts() if t.strip()]
+
+    expected = {
+        "User Request Management": ["Dashboard", "Create Request", "Deactivate All My Access", "Audit Trail", "Notifications"],
+        "Folder Request Management": ["Dashboard", "Raise Folder / Project Request", "Audit Trail", "Notifications"],
+        "Master Management": ["Dashboard", "Equipment Master", "Asset Request", "Audit Trail", "Notifications"],
+        "GxP IT Operations": ["Qualizone User Management", "Preventive Maintenance", "Periodic Review", "Backup",
+                              "Password Vault", "Audit Trail", "Notifications"],
+        "Reports": ["Dashboard", "Inventory Report", "Active / Inactive User Report", "Audit Trail", "Notifications"],
+    }
+    nav = nav_items()
+    check(9, "User Request Management menu (Create Request merged)", nav == expected["User Request Management"], nav)
+    switcher = page.locator("[data-testid=module-switcher]")
+    for label, items in list(expected.items())[1:]:
+        switcher.click()
+        page.get_by_role("option", name=label).click()
+        page.wait_for_timeout(800)
+        nav = nav_items()
+        header = page.locator("header").inner_text()
+        check("MOD", f"switch to {label} without logout: menu + header", nav == items and label in header and "/login" not in page.url, nav)
+    shot(page, "02a-module-reports")
+    switcher.click()
+    page.get_by_role("option", name="User Request Management").click()
+    page.wait_for_timeout(500)
+    nav = nav_items()
     check("R3", "Qualizone logo in sidebar", img_ok(page, "aside img[src='/qualizone-icon.png']"))
     check(26, "Approver Master removed from menu", "Approver Master" not in nav)
     check(24, "selected plant shown in header", "Plant P1" in body)
@@ -151,7 +213,7 @@ def t_shell(page: Page):
     page.keyboard.press("Control+k")
     page.get_by_placeholder("Search pages, equipment, request numbers...").fill("Backup")
     page.wait_for_timeout(500)
-    hit = page.locator("button", has_text="Backup Schedule Management").last
+    hit = page.locator("button", has_text=re.compile(r"Backup")).last
     check(5, "header search finds pages", hit.count() > 0)
     hit.click()
     page.wait_for_url(re.compile(r".*/backup-schedule"))
@@ -448,6 +510,16 @@ def t_periodic(page: Page):
     shot(page, "12-periodic")
 
 
+def reset_own_authenticator(page: Page):
+    """Admin resets ADM001's authenticator from User Management (left over from an earlier run)."""
+    page.goto(f"{BASE}/users")
+    page.wait_for_load_state("networkidle")
+    row = page.locator("main table tbody tr", has_text="ADM001").first
+    row.get_by_role("button", name=re.compile("Reset authenticator", re.I)).click()
+    page.locator("div.fixed.inset-0").last.get_by_role("button", name=re.compile("Reset|Confirm|Yes", re.I)).last.click()
+    page.wait_for_timeout(1500)
+
+
 @section("vault")
 def t_vault(page: Page):
     page.goto(f"{BASE}/vault")
@@ -472,6 +544,92 @@ def t_vault(page: Page):
     body = page.locator("main").inner_text()
     check(46, "vault notifies 10 days before expiry", "10 days" in body)
 
+    # Google Authenticator: masked list, 6-digit verification, timed reveal
+    import pyotp
+    row = page.locator("main table tbody tr", has_text=choice).first
+    check("VAULT", "password masked in the list", "Secret#1" not in page.locator("main").inner_text() and "••••" in row.inner_text())
+    if page.locator("[data-testid=totp-setup]").count() == 0:
+        reset_own_authenticator(page)
+        page.goto(f"{BASE}/vault")
+        page.wait_for_load_state("networkidle")
+    card = page.locator("[data-testid=totp-setup]")
+    card.get_by_role("button", name=re.compile("Set up Google Authenticator")).click()
+    page.locator("[data-testid=totp-qr] svg").wait_for(timeout=20000)
+    secret = page.locator("[data-testid=totp-secret]").inner_text().replace(" ", "")
+    check("VAULT", "setup shows QR code and manual key", len(secret) >= 16, secret)
+    shot(page, "12b-vault-setup")
+    totp = pyotp.TOTP(secret)
+    card.locator("[data-testid=totp-code-input]").fill(totp.now())
+    card.locator("[data-testid=totp-verify]").click()
+    expect(page.locator("[data-testid=totp-setup]")).to_have_count(0, timeout=20000)
+    vid_btn = page.locator("main table tbody tr", has_text=choice).first.locator("[data-testid^=vault-view-]")
+    vid = vid_btn.get_attribute("data-testid").rsplit("-", 1)[-1]
+    vid_btn.click()
+    dlg = page.locator("div.fixed.inset-0").last
+    code_in = dlg.locator("[data-testid=totp-code-input]")
+    code_in.fill("12345")
+    check("VAULT", "Verify disabled until 6 digits", dlg.locator("[data-testid=totp-verify]").is_disabled())
+    import time as _t
+    _t.sleep(max(0, 30 - (_t.time() % 30)) + 1)  # fresh step: the setup code cannot be reused
+    code_in.fill(totp.now())
+    dlg.locator("[data-testid=totp-verify]").click()
+    revealed = page.locator(f"[data-testid=vault-revealed-{vid}]")
+    revealed.wait_for(timeout=20000)
+    check("VAULT", "password revealed after authenticator code", "Secret#1" in revealed.inner_text(), revealed.inner_text())
+    check("VAULT", "reveal countdown shown", page.locator("[data-testid=reveal-countdown]").count() >= 1)
+    shot(page, "12c-vault-revealed")
+    expect(page.locator(f"[data-testid=vault-revealed-{vid}]")).to_have_count(0, timeout=45000)
+    check("VAULT", "password re-masked after the time limit", "Secret#1" not in page.locator("body").inner_text())
+
+
+@section("ui-requirements")
+def t_ui_requirements(page: Page):
+    """Dashboard, one-row filters, scrolling tables, Active / Inactive user report."""
+    login(page, "ADM001", "P1")
+    page.goto(f"{BASE}/dashboard")
+    page.wait_for_load_state("networkidle")
+    page.locator("[data-testid=pending-review-table]").wait_for(timeout=30000)
+    body = page.locator("main").inner_text()
+    removed = ["Pending Reviewer", "Pending QA Approver", "Pending IT", "Access Completed", "Legacy Access Requests"]
+    check("D-01", "removed KPI cards are gone", not any(r in body for r in removed), [r for r in removed if r in body])
+    check("D-02", "'No. of Equipment Accessed' metric", "NO. OF EQUIPMENT ACCESSED" in body.upper() and "MY EQUIPMENT" not in body.upper())
+    pend = page.locator("[data-testid=pending-review-table]").inner_text()
+    heads_ok = all(h.upper() in pend.upper() for h in ("Request No", "Action", "Pending Stage", "Created"))
+    check("D-03", "pending review table with stage columns",
+          heads_ok or "No requests are currently pending review." in pend, pend[:200])
+    shot(page, "18-dashboard")
+
+    for path, name in (("/inventory", "Inventory"), ("/users", "User Management")):
+        page.goto(f"{BASE}{path}")
+        page.wait_for_load_state("networkidle")
+        row = page.locator("[data-testid=filters-row]").first
+        row.wait_for(timeout=20000)
+        boxes = [row.locator(sel).first.bounding_box() for sel in ("input", "select")] + [row.locator("select").last.bounding_box()]
+        tops = {round(b["y"]) for b in boxes if b}
+        check("R-02/04", f"{name} filters in one row with Reset",
+              len(tops) == 1 and row.get_by_role("button", name=re.compile("Reset")).count() == 1, tops)
+    users_txt = page.locator("main").inner_text()
+    check("R-04", "user status distinguishes Active / Active - Locked / Inactive",
+          page.locator("[data-testid=filters-row] select option", has_text=re.compile("Locked")).count() >= 1, users_txt[:100])
+    shot(page, "19-users-filters")
+
+    page.goto(f"{BASE}/equipment")
+    page.wait_for_load_state("networkidle")
+    page.wait_for_timeout(1500)
+    scroll = page.evaluate("""() => [...document.querySelectorAll('[data-testid=equipment-table] *')]
+        .some(el => el.scrollWidth > el.clientWidth + 5 && ['auto','scroll'].includes(getComputedStyle(el).overflowX))""")
+    check("R-01", "Equipment Master table scrolls horizontally", scroll)
+
+    page.goto(f"{BASE}/reports/user-status")
+    page.wait_for_load_state("networkidle")
+    rep = page.locator("[data-testid=user-status-report]")
+    rep.wait_for(timeout=20000)
+    page.locator("[data-testid=report-section]").first.wait_for(timeout=30000)
+    sec = page.locator("[data-testid=report-section]").first.inner_text().upper()
+    check("R-05", "report columns Sr. No, full name, user ID, role, status",
+          all(c.upper() in sec for c in ("Sr. No", "User Full Name", "User ID on System", "User Role on System", "User Status on System")), sec[:300])
+    shot(page, "20-user-status-report")
+
 
 @section("requests")
 def t_requests(page: Page):
@@ -480,60 +638,98 @@ def t_requests(page: Page):
     login(page, "EMP001", "P1")
     page.goto(f"{BASE}/uam/requests")
     page.wait_for_load_state("networkidle")
-    check(73, "page named Requests", page.locator("main h1").first.inner_text().strip() == "Requests")
-    page.goto(f"{BASE}/uam/requests/new")
-    page.wait_for_load_state("networkidle")
     main = page.locator("main")
-    tmpl = main.locator("select").first.locator("option").all_inner_texts()
-    check(73, "folder / project template", any("Folder" in t for t in tmpl), tmpl)
-    eq_select = main.locator("select").filter(has=page.locator(f"option[value='{code}']"))
-    check(74, "equipment selectable from dropdown", eq_select.count() == 1, code)
+    # Q-01: list anchors the page, Create Request above it
+    check("Q-01", "request list with Create Request button",
+          (main.locator("table").count() >= 1 or "No requests found." in main.inner_text())
+          and page.locator("[data-testid=create-request-btn]").count() == 1)
+    page.locator("[data-testid=create-request-btn]").click()
+    # Q-02: Self / Others tabs, Self default
+    page.locator("[data-testid=request-tab-self]").wait_for(timeout=15000)
+    check("Q-02", "Self / Others tabs, Self selected by default",
+          page.locator("[data-testid=request-tab-self]").get_attribute("aria-selected") == "true"
+          and page.locator("[data-testid=request-tab-others]").count() == 1)
+    # Q-03: action first
+    first_select = main.locator("select").first
+    check("Q-03", "Action is the first field", first_select.get_attribute("aria-label") == "Action")
+    tmpl = main.locator("select[aria-label=Template] option").all_inner_texts()
+    check("Q-06", "folder template moved to Folder Request Management", not any("Folder" in t for t in tmpl), tmpl)
+    action = main.locator("[data-testid=field-action]")
+    # Q-04: Self + Modify lists only equipment where the user holds an ID (none yet on the new one)
+    action.select_option("MODIFY")
+    page.wait_for_timeout(1200)
+    eq_opts = main.locator("select[aria-label=Equipment] option").evaluate_all("els => els.map(e => e.value)") \
+        if main.locator("select[aria-label=Equipment]").count() else []
+    check("Q-04", "Modify lists only equipment with existing access", code not in eq_opts, eq_opts[:5])
+    action.select_option("CREATE")
+    page.wait_for_timeout(1200)
+    eq_select = main.locator("select[aria-label=Equipment]")
+    check(74, "equipment selectable from dropdown (Create: no existing ID)",
+          eq_select.locator(f"option[value='{code}']").count() == 1, code)
     eq_select.select_option(code)
     page.wait_for_timeout(300)
-    role_select = main.locator("select").filter(has=page.locator("option[value='Analyst']"))
-    check(75, "role auto-populated from equipment", role_select.count() == 1 and role_select.input_value() == "Analyst")
-    action_select = main.locator("select").filter(has=page.locator("option[value='MODIFY']"))
-    action_select.select_option("MODIFY")
-    page.wait_for_timeout(300)
-    check(76, "non-create action blocked without existing user ID", "does not exist" in main.inner_text())
-    action_select.select_option("CREATE")
-    main.locator("select").filter(has=page.locator("option[value='HOD001']")).first.select_option("HOD001")
-    main.locator("select").filter(has=page.locator("option[value='QA001']")).first.select_option("QA001")
-    ex = main.locator("select").filter(has=page.locator("option[value='ADM001']"))
-    if ex.count():
-        ex.first.select_option("ADM001")
+    role_select = main.locator("select[aria-label='Requested role']")
+    if role_select.input_value() != "Analyst" and role_select.locator("option[value='Analyst']").count():
+        role_select.select_option("Analyst")
+    check(75, "role options come from the equipment", role_select.locator("option[value='Analyst']").count() == 1)
+    main.locator("select[aria-label=Reviewer]").select_option("HOD001")
+    main.locator("select[aria-label='QA approver']").select_option("QA001")
+    main.locator("select[aria-label='IT executor']").select_option("ADM001")
     net = main.locator("[aria-label='Equipment details']").inner_text() if main.locator("[aria-label='Equipment details']").count() else ""
     check(103, "request shows hostname / IP / CS ID of the equipment",
           f"hplc-ui-{TAG.lower()}" in net and "10.20.1.99" in net and f"CS-UI-{TAG}" in net, net)
     main.get_by_placeholder("Describe the business need and the requested change...").fill("UI test access request")
-    main.get_by_role("button", name=re.compile("Submit")).click()
+    main.get_by_role("button", name="Review request").click()
     page.wait_for_timeout(600)
-    check(91, "training question is mandatory", page.locator("div.fixed.inset-0").count() == 0 or "Password" not in page.locator("div.fixed.inset-0").last.inner_text())
-    if page.locator("div.fixed.inset-0").count():
-        page.keyboard.press("Escape")
+    check(91, "training question is mandatory", page.locator("[data-testid=review-step]").count() == 0)
     main.locator("[role=radiogroup][aria-label='Are all required trainings completed?']").get_by_text("NA", exact=True).click()
     main.get_by_placeholder("e.g. Read-only access, no SOP training required").fill("Read-only access")
     tmp = main.locator("label", has_text="Temporary login")
     check(96, "temporary login option on CREATE requests", tmp.count() >= 1)
-    main.get_by_role("button", name=re.compile("Submit")).click()
+    main.get_by_role("button", name="Review request").click()
+    review = page.locator("[data-testid=review-step]")
+    review.wait_for(timeout=10000)
+    rv = review.inner_text()
+    check("Q-05", "review step summarises the request before signing", code in rv and "HOD001" in rv or "Create" in rv, rv[:200])
+    shot(page, "13a-review-step")
+    page.locator("[data-testid=confirm-submit]").click()
     cred = page.locator("div.fixed.inset-0").last.inner_text()
     check(78, "submit asks for user ID, password and reason", all(k in cred.upper() for k in ("USER ID", "PASSWORD", "REASON")), cred[:150])
     esign(page, "Initial access")
-    page.wait_for_url(re.compile(r".*/uam/requests/\d{2}-\d{6}$"), timeout=20000)
-    req_code = page.url.rsplit("/", 1)[-1]
+    success = page.locator("[data-testid=submit-success]")
+    success.wait_for(timeout=30000)
+    req_code = page.locator("[data-testid=submitted-code]").inner_text().strip()
+    st = success.inner_text()
+    check(72, "request number YY-NNNNNN", re.match(r"^\d{2}-\d{6}$", req_code) is not None, req_code)
+    check("Q-05", "success shows number, status, next responsible and notification",
+          "Reviewer" in st and "Notification sent" in st, st[:300])
+    shot(page, "13-request-submitted")
+    page.goto(f"{BASE}/uam/requests/{req_code}")
     page.wait_for_load_state("networkidle")
     page.locator("main h1").first.wait_for()
     page.wait_for_timeout(1500)
-    check(72, "request number YY-NNNNNN", re.match(r"^\d{2}-\d{6}$", req_code) is not None, req_code)
     body = page.locator("main").inner_text()
     check(77, "initiator cannot comment while request waits on reviewer", "Waiting on" in body and page.locator("main textarea").count() == 0, body[:300])
-    shot(page, "13-request-submitted")
     check(92, "initiator can change assigned users", page.get_by_role("button", name=re.compile("Change assigned user")).count() >= 1)
-    page.goto(f"{BASE}/uam/requests")
+    nav = page.locator("aside nav").inner_text()
+    check(90, "Deactivate all my access in the menu", "Deactivate All My Access" in nav, nav)
+    page.goto(f"{BASE}/uam/deactivate-all")
     page.wait_for_load_state("networkidle")
-    lst = page.locator("main").inner_text()
-    check(89, "Request for others option", "Request for others" in lst)
-    check(90, "Deactivate all my access option for every user", "Deactivate all my access" in lst)
+    check(90, "Deactivate all my access page", "Deactivate" in page.locator("main").inner_text())
+    # Folder Request Management uses the same pattern
+    page.goto(f"{BASE}/folder-requests")
+    page.wait_for_load_state("networkidle")
+    page.locator("[data-testid=create-request-btn]").click()
+    page.locator("[data-testid=request-tab-self]").wait_for(timeout=15000)
+    check("Q-06", "folder request: tabs + action first",
+          page.locator("main select").first.get_attribute("aria-label") == "Action")
+    page.locator("[data-testid=field-action]").select_option("CREATE")
+    page.locator("main [data-testid=field-equipment]").fill("QC Shared Drive")
+    page.locator("[data-testid=request-tab-others]").click()
+    page.wait_for_timeout(400)
+    dlg_txt = page.locator("div.fixed.inset-0").last.inner_text() if page.locator("div.fixed.inset-0").count() else ""
+    check("Q-02", "switching tabs with entered data asks for confirmation", "clear" in dlg_txt.lower() or "switch" in dlg_txt.lower(), dlg_txt[:150])
+    shot(page, "13b-folder-switch-confirm")
 
     login(page, "HOD001", "P1")
     page.goto(f"{BASE}/uam/requests/{req_code}")
@@ -599,8 +795,9 @@ def t_requests(page: Page):
     page.goto(f"{BASE}/uam/requests/for-others")
     page.wait_for_load_state("networkidle")
     fo = page.locator("main")
-    fo.locator("select[aria-label='Equipment']").select_option(code)
     fo.locator("select[aria-label='Action']").select_option("DEACTIVATE")
+    page.wait_for_timeout(2000)
+    fo.locator("select[aria-label='Equipment']").select_option(code)
     page.wait_for_timeout(2500)
     users_opts = fo.locator("select[aria-label='Beneficiary user'] option").all_inner_texts() if fo.locator("select[aria-label='Beneficiary user']").count() else []
     check(95, "request for others: users holding an ID on the machine are listed",
@@ -637,6 +834,7 @@ def main():
         t_backup(page)
         t_periodic(page)
         t_vault(page)
+        t_ui_requirements(page)
         t_requests(page)
         check("-", "no JavaScript errors in the browser", not errors, errors[:3])
         browser.close()

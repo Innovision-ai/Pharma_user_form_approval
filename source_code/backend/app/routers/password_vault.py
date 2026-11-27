@@ -5,23 +5,30 @@ Additions over the original:
   - list_entries: generates a Notification row when an entry expires within 10 days
   - search param on list_entries
   - all create/update/delete actions are audit-logged (password never logged)
+  - passwords never leave the server in list / create / update responses: they are
+    revealed one entry at a time with a Google Authenticator (TOTP) code
 """
-from datetime import date, timedelta
+import time
+from datetime import date, datetime, timedelta
 from typing import Optional
 
 from cryptography.fernet import Fernet, InvalidToken
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
+from app.constants import MODULE_GXP_IT
+from app.deps import require_module
 from app.timeutil import local_today
 from app.config import VAULT_ENCRYPTION_KEY
 from app.database import get_db
 from app.deps import get_current_user
 from app.models import Notification, PasswordVaultEntry, User
+from pydantic import BaseModel, Field
+
 from app.schemas import VaultEntryCreate, VaultEntryOut, VaultEntryUpdate
 from app.audit import log_audit
 
-router = APIRouter(prefix="/api/vault", tags=["vault"])
+router = APIRouter(prefix="/api/vault", tags=["vault"], dependencies=[Depends(require_module(MODULE_GXP_IT))])
 
 EXPIRY_WARN_DAYS = 10
 
@@ -48,9 +55,116 @@ def _decrypt(ciphertext: str) -> str:
 
 
 def _with_password(entry: PasswordVaultEntry) -> VaultEntryOut:
-    out = VaultEntryOut.model_validate(entry)
-    out.password = _decrypt(entry.encrypted_password)
-    return out
+    # Masked: the password is only sent by /reveal after authenticator verification
+    return VaultEntryOut.model_validate(entry)
+
+
+# ---------------------------------------------------------------------------
+# Google Authenticator (TOTP)
+# ---------------------------------------------------------------------------
+
+TOTP_ISSUER = "Pharma UAM Vault"
+TOTP_MAX_FAILED = 5
+TOTP_LOCK_MINUTES = 15
+REVEAL_SECONDS = 30
+
+
+class TotpCode(BaseModel):
+    code: str = Field(pattern=r"^\d{6}$")
+
+
+def _check_totp(db: Session, user: User, code: str, purpose: str) -> None:
+    """Verify a 6-digit code (one step of clock drift), with replay protection and lockout."""
+    import pyotp
+
+    now = datetime.utcnow()
+    if user.totp_locked_until and user.totp_locked_until > now:
+        mins = int((user.totp_locked_until - now).total_seconds() // 60) + 1
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS,
+                            f"Too many wrong codes. Try again in {mins} minute(s).")
+    if not user.totp_secret_enc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Set up Google Authenticator first")
+    totp = pyotp.TOTP(_decrypt(user.totp_secret_enc))
+    ts = int(time.time())
+    matched = None
+    for drift in (0, -1, 1):
+        if totp.at(ts + 30 * drift) == code:
+            matched = ts // 30 + drift
+            break
+    if matched is None or (user.totp_last_step is not None and matched <= user.totp_last_step):
+        user.totp_failed = (user.totp_failed or 0) + 1
+        locked = user.totp_failed >= TOTP_MAX_FAILED
+        if locked:
+            user.totp_locked_until = now + timedelta(minutes=TOTP_LOCK_MINUTES)
+            user.totp_failed = 0
+        db.commit()
+        log_audit(db, user, "VAULT_TOTP_FAILED",
+                  f"Wrong authenticator code ({purpose})" + (f"; locked for {TOTP_LOCK_MINUTES} min" if locked else ""),
+                  entity=f"User:{user.employee_id}")
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid or already used authenticator code")
+    user.totp_last_step = matched
+    user.totp_failed = 0
+    user.totp_locked_until = None
+    db.commit()
+
+
+@router.get("/authenticator")
+def authenticator_status(current_user: User = Depends(get_current_user)):
+    return {"enabled": bool(current_user.totp_enabled), "reveal_seconds": REVEAL_SECONDS}
+
+
+@router.post("/authenticator/setup")
+def authenticator_setup(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """Start (or restart, while not yet enabled) setup: returns the QR code to scan."""
+    import io
+
+    import pyotp
+    import segno
+
+    if current_user.totp_enabled:
+        raise HTTPException(status.HTTP_409_CONFLICT,
+                            "Google Authenticator is already set up. Ask an Admin to reset it.")
+    secret = pyotp.random_base32()
+    current_user.totp_secret_enc = _encrypt(secret)
+    current_user.totp_last_step = None
+    db.commit()
+    uri = pyotp.TOTP(secret).provisioning_uri(name=current_user.employee_id, issuer_name=TOTP_ISSUER)
+    buf = io.BytesIO()
+    segno.make(uri, error="m").save(buf, kind="svg", scale=5, border=2, xmldecl=False)
+    log_audit(db, current_user, "VAULT_TOTP_SETUP_STARTED", "Authenticator setup started",
+              entity=f"User:{current_user.employee_id}")
+    return {"secret": secret, "otpauth_uri": uri, "qr_svg": buf.getvalue().decode()}
+
+
+@router.post("/authenticator/enable")
+def authenticator_enable(payload: TotpCode, db: Session = Depends(get_db),
+                         current_user: User = Depends(get_current_user)):
+    if current_user.totp_enabled:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Google Authenticator is already set up")
+    _check_totp(db, current_user, payload.code, "setup")
+    current_user.totp_enabled = True
+    db.commit()
+    log_audit(db, current_user, "VAULT_TOTP_ENABLED", "Google Authenticator set up for the password vault",
+              entity=f"User:{current_user.employee_id}", field="Authenticator", old="Not set up", new="Enabled")
+    return {"enabled": True}
+
+
+@router.post("/{entry_id}/reveal")
+def reveal_password(entry_id: int, payload: TotpCode, db: Session = Depends(get_db),
+                    current_user: User = Depends(get_current_user)):
+    """View-only reveal of one entry's password after a valid authenticator code."""
+    entry = db.query(PasswordVaultEntry).filter(PasswordVaultEntry.id == entry_id).first()
+    if not entry:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Vault entry not found")
+    if entry.owner_employee_id != current_user.employee_id:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "You can only view your own vault entries")
+    if not current_user.totp_enabled:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Set up Google Authenticator first")
+    _check_totp(db, current_user, payload.code, f"reveal {entry.equipment_code}")
+    log_audit(db, current_user, "VAULT_PASSWORD_VIEWED",
+              f"Vault password viewed for {entry.equipment_name} ({entry.equipment_code}) after authenticator verification",
+              entity=f"Vault:{entry.equipment_code}")
+    return {"id": entry.id, "password": _decrypt(entry.encrypted_password), "reveal_seconds": REVEAL_SECONDS}
 
 
 def _maybe_notify(db: Session, entry: PasswordVaultEntry, user: User) -> None:

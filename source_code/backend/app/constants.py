@@ -22,6 +22,30 @@ ROLE_LABELS = {
     ROLE_INVENTORY_REQUESTOR: "Inventory Requestor",
 }
 
+# Business modules chosen at login (UI modification requirements, section 1 / 5).
+MODULE_USER_REQUESTS = "user_requests"
+MODULE_FOLDER_REQUESTS = "folder_requests"
+MODULE_MASTER = "master"
+MODULE_GXP_IT = "gxp_it"
+MODULE_REPORTS = "reports"
+MODULES = [MODULE_USER_REQUESTS, MODULE_FOLDER_REQUESTS, MODULE_MASTER, MODULE_GXP_IT, MODULE_REPORTS]
+MODULE_LABELS = {
+    MODULE_USER_REQUESTS: "User Request Management",
+    MODULE_FOLDER_REQUESTS: "Folder Request Management",
+    MODULE_MASTER: "Master Management",
+    MODULE_GXP_IT: "GxP IT Operations",
+    MODULE_REPORTS: "Reports",
+}
+# Which modules each role may open. Single place to adjust access.
+ROLE_MODULES = {
+    ROLE_EMPLOYEE: [MODULE_USER_REQUESTS, MODULE_FOLDER_REQUESTS, MODULE_MASTER],
+    ROLE_HOD: [MODULE_USER_REQUESTS, MODULE_FOLDER_REQUESTS, MODULE_MASTER],
+    ROLE_QA: [MODULE_USER_REQUESTS, MODULE_FOLDER_REQUESTS, MODULE_MASTER],
+    ROLE_ADMIN: list(MODULES),
+    ROLE_IT: [MODULE_USER_REQUESTS, MODULE_FOLDER_REQUESTS, MODULE_MASTER, MODULE_GXP_IT],
+    ROLE_INVENTORY_REQUESTOR: [MODULE_MASTER],
+}
+
 # Equipment lifecycle labels used everywhere in the UI/reports: Active / Retired
 # (stored as Equipment.active True/False).
 

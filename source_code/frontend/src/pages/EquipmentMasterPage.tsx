@@ -370,11 +370,12 @@ export function EquipmentMasterPage() {
         <Badge tone="blue">{filteredItems.length} assets</Badge>
       </div>
 
-      <Card>
+      {/* R-01: bounded table; horizontal scrollbar stays on screen (sticky header) */}
+      <Card className="print:[&_.overflow-auto]:!max-h-none print:[&_.overflow-auto]:!overflow-visible" data-testid="equipment-table">
         {loading ? (
           <div className="space-y-3 p-6">{Array.from({ length: 5 }).map((_, i) => <div key={i} className="skeleton h-12" />)}</div>
         ) : (
-          <DataTable rows={filteredItems} rowKey={(e) => e.equipment_code} columns={columns} />
+          <DataTable rows={filteredItems} rowKey={(e) => e.equipment_code} columns={columns} maxHeight="fill" />
         )}
       </Card>
 

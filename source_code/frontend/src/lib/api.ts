@@ -77,11 +77,12 @@ async function request<T>(
 
 export const api = {
   // Auth
-  login: async (username: string, password: string, plant?: string) => {
+  login: async (username: string, password: string, plant?: string, modules?: string[]) => {
     const formData = new URLSearchParams();
     formData.append("username", username);
     formData.append("password", password);
     if (plant) formData.append("plant", plant);
+    if (modules) formData.append("modules", modules.join(","));
     const res = await fetch(`${BASE_URL}/api/auth/login`, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -95,7 +96,7 @@ export const api = {
     return res.json() as Promise<{ access_token: string; token_type: string }>;
   },
   getLoginPlants: (employee_id: string) =>
-    request<{ plants: string[] }>(`/api/auth/plants?employee_id=${encodeURIComponent(employee_id)}`),
+    request<{ plants: string[]; modules: import("../types").LoginModule[] }>(`/api/auth/plants?employee_id=${encodeURIComponent(employee_id)}`),
   verifyCredentials: (password: string) =>
     request<{ ok: boolean; user_id: string; name: string }>("/api/auth/verify", { method: "POST", body: JSON.stringify({ password }) }),
   changePassword: (current_password: string, new_password: string) =>
@@ -118,6 +119,9 @@ export const api = {
     request<{ created: string[]; skipped: string[]; errors: string[] }>("/api/users/import", { method: "POST", body: JSON.stringify({ users }) }),
   getUserAccess: (employee_id: string) =>
     request<import("../types").UserAccess[]>(`/api/users/${employee_id}/access`),
+  /** Admin: clear a user's Google Authenticator (lost phone) */
+  resetAuthenticator: (employee_id: string) =>
+    request<{ employee_id: string; totp_enabled: boolean }>(`/api/users/${employee_id}/reset-authenticator`, { method: "POST" }),
   unlockUser: (employee_id: string) =>
     request<{ employee_id: string; locked: boolean }>(`/api/users/${employee_id}/unlock`, { method: "POST" }),
   createUser: (payload: {
@@ -204,12 +208,16 @@ export const api = {
   getUAMEquipmentOptions: (scope: "mine" | "all" = "mine") =>
     request<UAMEquipmentOption[]>(`/api/uam/requests/equipment-options?scope=${scope}`),
   /** People holding an active ID on the equipment (request for others: deactivation etc.). */
-  getUAMEquipmentUsers: (equipment_code: string) =>
-    request<import("../types").EquipmentHolder[]>(`/api/uam/requests/equipment-users/${encodeURIComponent(equipment_code)}`),
-  listUAMRequests: (params?: { status?: string; plant?: string }) => {
+  /** status "active": modify / deactivate / unlock / password; "inactive": activate */
+  getUAMEquipmentUsers: (equipment_code: string, status: "active" | "inactive" | "all" = "active") =>
+    request<import("../types").EquipmentHolder[]>(`/api/uam/requests/equipment-users/${encodeURIComponent(equipment_code)}?status=${status}`),
+  /** kind "user": user requests only; "folder": folder / project requests only */
+  listUAMRequests: (params?: { status?: string; plant?: string; kind?: "user" | "folder"; pending_only?: boolean }) => {
     const qs = new URLSearchParams();
     if (params?.status) qs.set("status", params.status);
     if (params?.plant) qs.set("plant", params.plant);
+    if (params?.kind) qs.set("kind", params.kind);
+    if (params?.pending_only) qs.set("pending_only", "true");
     return request<import("../types").UAMRequest[]>(`/api/uam/requests?${qs.toString()}`);
   },
   getUAMRequest: (code: string) => request<import("../types").UAMRequest>(`/api/uam/requests/${code}`),
@@ -361,4 +369,20 @@ export const api = {
     request<VaultEntry>(`/api/vault/${id}`, { method: "PUT", body: JSON.stringify(payload) }),
   deleteVaultEntry: (id: number) =>
     request<void>(`/api/vault/${id}`, { method: "DELETE" }),
+  // Google Authenticator: list / create / update never return passwords
+  getVaultAuthenticator: () => request<{ enabled: boolean; reveal_seconds: number }>("/api/vault/authenticator"),
+  setupVaultAuthenticator: () =>
+    request<{ secret: string; otpauth_uri: string; qr_svg: string }>("/api/vault/authenticator/setup", { method: "POST" }),
+  enableVaultAuthenticator: (code: string) =>
+    request<{ enabled: boolean }>("/api/vault/authenticator/enable", { method: "POST", body: JSON.stringify({ code }) }),
+  revealVaultPassword: (id: number, code: string) =>
+    request<{ id: number; password: string; reveal_seconds: number }>(`/api/vault/${id}/reveal`, { method: "POST", body: JSON.stringify({ code }) }),
+
+  // Reports
+  getEquipmentUserReport: (params?: { equipment_code?: string; status?: "active" | "inactive" | "all" }) => {
+    const qs = new URLSearchParams();
+    if (params?.equipment_code) qs.set("equipment_code", params.equipment_code);
+    if (params?.status) qs.set("status", params.status);
+    return request<import("../types").EquipmentUserReport>(`/api/reports/equipment-users?${qs.toString()}`);
+  },
 };

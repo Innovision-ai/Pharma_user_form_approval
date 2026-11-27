@@ -472,6 +472,117 @@ audit = client.get("/api/audit", params={"limit": 30}, headers=ADM).json()
 check(48, "vault actions in audit trail", any(a["action"] == "VAULT_UPDATED" for a in audit))
 check(18, "audit dates in DD/MM/YYYY", any(a["field_name"] == "Created/Updated Date" and a["new_value"] == date.today().strftime("%d/%m/%Y") for a in audit))
 
+# ---------- UI Modification Requirements (round 5) ----------
+def mod_token(user, modules, plant="P1"):
+    r = client.post("/api/auth/login", data={"username": user, "password": PW, "plant": plant, "modules": ",".join(modules)})
+    return r, ({"Authorization": "Bearer " + r.json()["access_token"]} if r.status_code == 200 else None)
+
+
+r = client.get("/api/auth/plants", params={"employee_id": "EMP001"})
+check("L", "login lists only the role's modules",
+      [m["code"] for m in r.json().get("modules", [])] == ["user_requests", "folder_requests", "master"], r.text)
+r = client.get("/api/auth/plants", params={"employee_id": "ADM001"})
+check("L", "admin can open every module", len(r.json().get("modules", [])) == 5, r.text)
+r, _ = mod_token("EMP001", [" "])
+check("L", "sign-in blocked with no module selected", r.status_code in (400, 422), r.status_code)
+r, _ = mod_token("EMP001", ["gxp_it"])
+check("L", "sign-in refused for a module the role cannot open", r.status_code == 403, r.status_code)
+r, EMP_U = mod_token("EMP001", ["user_requests"])
+check("L", "sign-in with selected module", r.status_code == 200, r.text[:200])
+me = client.get("/api/users/me", headers=EMP_U).json()
+check("L", "/me returns selected and allowed modules",
+      me.get("selected_modules") == ["user_requests"] and "master" in me.get("allowed_modules", []), me)
+_, ADM_U = mod_token("ADM001", ["user_requests"])
+r = client.get("/api/vault", headers=ADM_U)
+check("M", "GxP IT Ops route denied when its module is not open", r.status_code == 403, r.status_code)
+r = client.get("/api/reports/equipment-users", headers=ADM_U)
+check("M", "Reports route denied when its module is not open", r.status_code == 403, r.status_code)
+r = client.post("/api/equipment", json={**eq_body, "name": f"E2E Mod {TAG}"}, headers=ADM_U)
+check("M", "Master writes denied when Master module is not open", r.status_code == 403, r.status_code)
+lst = client.get("/api/uam/requests", headers=EMP_U).json()
+check("M", "request list holds only open-module request types", lst and all(x["template"] != "FOLDER_PROJECT" for x in lst),
+      {x["template"] for x in lst})
+r = client.get(f"/api/uam/requests/{fc}", headers=EMP_U)
+check("M", "folder request denied while Folder module is closed", r.status_code == 403, r.status_code)
+_, EMP_F = mod_token("EMP001", ["folder_requests"])
+lst = client.get("/api/uam/requests", headers=EMP_F).json()
+check("Q-06", "folder module lists folder requests only", lst and all(x["template"] == "FOLDER_PROJECT" for x in lst),
+      {x["template"] for x in lst})
+r = client.post("/api/uam/requests", json={**base, "action": "CREATE", **esign()}, headers=EMP_F)
+check("M", "user request refused while User module is closed", r.status_code == 403, r.status_code)
+r = client.post("/api/uam/requests", json={"template": "FOLDER_PROJECT", "asset_type": "FOLDER", "asset_code": f"Nope {TAG}",
+                                           "requested_role": "Read", "action": "MODIFY", "reason": "x", "plant": "P1",
+                                           "reviewer_id": "HOD001", "it_executor_id": "ADM001",
+                                           "form_data": {"folder_path": r"\\fs\nope"}, "training_completed": "NA",
+                                           "training_remark": "n/a", **esign()}, headers=EMP_F)
+check("Q-04", "folder modify needs existing folder access", r.status_code == 400, r.text[:200])
+
+# Q-04: action-dependent lists
+opt2 = next((o for o in client.get("/api/uam/requests/equipment-options", headers=EMP).json() if o["equipment_code"] == code2), {})
+check("Q-04", "equipment options carry the user's own status", opt2.get("my_status") == "active" and opt2.get("has_user_id"), opt2)
+act = client.get(f"/api/uam/requests/equipment-users/{code2}", params={"status": "active"}, headers=EMP).json()
+inact = client.get(f"/api/uam/requests/equipment-users/{code2}", params={"status": "inactive"}, headers=EMP).json()
+check("Q-04", "holders split into active / inactive",
+      all(u["status"] == "Active" for u in act) and all(u["status"] == "Inactive" for u in inact)
+      and any(u["employee_id"] == "EMP001" for u in act), (act, inact))
+
+# Q-05 / D-03: pending stage + next responsible
+r = client.post("/api/uam/requests", json={**base, "action": "MODIFY", **esign()}, headers=EMP)
+pc = r.json()
+check("Q-05", "submitted request shows pending stage and next responsible",
+      pc.get("pending_stage") == "Reviewer" and pc.get("pending_with") == "HOD001", pc.get("pending_stage"))
+notes = client.get("/api/notifications", headers=HOD).json()
+check("Q-05", "next assignee notified", any(n["request_code"] == pc.get("request_code") and n["type"] == "UAM_ACTION_REQUIRED"
+                                            for n in notes), [n["type"] for n in notes][:5])
+dash = client.get("/api/dashboard/summary", headers=HOD).json()
+check("D-03", "dashboard pending list is role-scoped and pending only",
+      any(x["request_code"] == pc.get("request_code") for x in dash.get("pending_review_requests", []))
+      and all(x["status"] not in ("COMPLETED", "REJECTED", "CANCELLED") for x in dash["pending_review_requests"]), dash.get("pending_review_requests"))
+dash = client.get("/api/dashboard/summary", headers=EMP).json()
+check("D-02", "No. of Equipment Accessed counts active access", dash.get("equipment_accessed", 0) >= 1, dash.get("equipment_accessed"))
+
+# R-05: Active / Inactive user report
+rep = client.get("/api/reports/equipment-users", params={"equipment_code": code2}, headers=ADM).json()
+sec = (rep.get("sections") or [{}])[0]
+row = next((u for u in sec.get("users", []) if u["employee_id"] == "EMP001"), {})
+check("R-05", "report: equipment header + Sr No, name, user ID, role, status",
+      sec.get("equipment", {}).get("equipment_code") == code2 and row.get("sr_no") >= 1 and row.get("user_id") == "yash.a"
+      and row.get("full_name") and row.get("status") == "Active" and "role" in row, sec)
+
+# Password vault with Google Authenticator
+import pyotp  # noqa: E402
+
+lst = client.get("/api/vault", headers=EMP).json()
+check("V", "vault list never carries passwords", lst and all(not v.get("password") for v in lst), lst[:1])
+r = client.post(f"/api/vault/{vid}/reveal", json={"code": "123456"}, headers=EMP)
+check("V", "reveal refused before authenticator setup", r.status_code == 400, r.status_code)
+setup = client.post("/api/vault/authenticator/setup", headers=EMP).json()
+check("V", "authenticator setup returns QR", setup.get("qr_svg", "").lstrip().startswith("<svg") and "otpauth://" in setup.get("otpauth_uri", ""), setup.keys())
+totp = pyotp.TOTP(setup["secret"])
+r = client.post("/api/vault/authenticator/enable", json={"code": totp.now()}, headers=EMP)
+check("V", "authenticator enabled with a valid code", r.status_code == 200, r.text[:200])
+r = client.post(f"/api/vault/{vid}/reveal", json={"code": "12345"}, headers=EMP)
+check("V", "code must be 6 digits", r.status_code == 422, r.status_code)
+r = client.post(f"/api/vault/{vid}/reveal", json={"code": totp.now()}, headers=EMP)
+check("V", "same code cannot be reused (replay)", r.status_code == 401, r.status_code)
+nxt = totp.at(datetime.now(timezone.utc).timestamp() + 30)
+r = client.post(f"/api/vault/{vid}/reveal", json={"code": nxt}, headers=EMP)
+check("V", "password revealed with a fresh code for a limited time",
+      r.status_code == 200 and r.json().get("password") == "New#2" and r.json().get("reveal_seconds") == 30, r.text[:200])
+r = client.post(f"/api/vault/{vid}/reveal", json={"code": nxt}, headers=HOD)
+check("V", "other users cannot reveal someone else's entry", r.status_code in (400, 403), r.status_code)
+for _ in range(5):
+    client.post(f"/api/vault/{vid}/reveal", json={"code": "000000"}, headers=EMP)
+r = client.post(f"/api/vault/{vid}/reveal", json={"code": totp.at(datetime.now(timezone.utc).timestamp() + 60)}, headers=EMP)
+check("V", "locked after 5 wrong codes", r.status_code == 429, r.status_code)
+aud = client.get("/api/audit", params={"limit": 50}, headers=ADM).json()
+check("V", "vault views and failures audited",
+      any(a["action"] == "VAULT_PASSWORD_VIEWED" for a in aud) and any(a["action"] == "VAULT_TOTP_FAILED" for a in aud))
+r = client.post("/api/users/EMP001/reset-authenticator", headers=ADM)
+check("V", "admin resets authenticator", r.status_code == 200 and not client.get("/api/vault/authenticator", headers=EMP).json()["enabled"], r.text[:200])
+r = client.post("/api/vault/authenticator/setup", headers=EMP)
+check("V", "user can set up again after reset", r.status_code == 200, r.status_code)
+
 failed = [r for r in results if not r[2]]
 print(f"\n{len(results) - len(failed)}/{len(results)} checks passed")
 sys.exit(1 if failed else 0)

@@ -19,6 +19,11 @@ COLUMN_ADDITIONS: dict[str, list[tuple[str, str]]] = {
         ("password_changed_at", "password_changed_at TIMESTAMP"),
         ("password_history", "password_history TEXT"),
         ("auth_source", "auth_source VARCHAR(20)"),
+        ("totp_secret_enc", "totp_secret_enc TEXT"),
+        ("totp_enabled", "totp_enabled BOOLEAN DEFAULT FALSE"),
+        ("totp_last_step", "totp_last_step INTEGER"),
+        ("totp_failed", "totp_failed INTEGER DEFAULT 0"),
+        ("totp_locked_until", "totp_locked_until TIMESTAMP"),
     ],
     "equipment": [
         ("system_id", "system_id VARCHAR(60)"),

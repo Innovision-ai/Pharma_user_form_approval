@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Eye, EyeOff, Plus, Trash2, Pencil, Search } from "lucide-react";
+import { Eye, Plus, Trash2, Pencil, Search } from "lucide-react";
 import { api } from "../lib/api";
 import type { Equipment, VaultEntry } from "../types";
 import { Card, CardBody, CardHeader, CardTitle } from "../components/ui/Card";
@@ -12,6 +12,8 @@ import { ConfirmDialog } from "../components/ui/ConfirmDialog";
 import { PageHeader } from "../components/ui/PageHeader";
 import { useToast } from "../components/ui/Toast";
 import { formatDate } from "../lib/format";
+import { TotpSetupCard } from "../components/vault/TotpSetupCard";
+import { RevealPasswordDialog } from "../components/vault/RevealPasswordDialog";
 
 function ExpiryBadge({ entry }: { entry: VaultEntry }) {
   if (!entry.expiry_date) return null;
@@ -28,7 +30,9 @@ export function PasswordVaultPage() {
   const { showToast } = useToast();
   const [entries, setEntries] = useState<VaultEntry[]>([]);
   const [loading, setLoading] = useState(true);
-  const [revealed, setRevealed] = useState<Set<number>>(new Set());
+  // Google Authenticator: null while loading
+  const [totpEnabled, setTotpEnabled] = useState<boolean | null>(null);
+  const [revealTarget, setRevealTarget] = useState<VaultEntry | null>(null);
   const [search, setSearch] = useState("");
 
   // Add modal
@@ -58,6 +62,9 @@ export function PasswordVaultPage() {
     api.listVaultEntries().then(setEntries).finally(() => setLoading(false));
   };
   useEffect(load, []);
+  useEffect(() => {
+    api.getVaultAuthenticator().then((a) => setTotpEnabled(a.enabled)).catch(() => setTotpEnabled(false));
+  }, []);
 
   const filtered = useMemo(() => {
     if (!search.trim()) return entries;
@@ -68,11 +75,14 @@ export function PasswordVaultPage() {
     );
   }, [entries, search]);
 
-  const toggleReveal = (id: number) => setRevealed(prev => {
-    const next = new Set(prev);
-    if (next.has(id)) next.delete(id); else next.add(id);
-    return next;
-  });
+  const openReveal = (entry: VaultEntry) => {
+    if (!totpEnabled) {
+      showToast("Set up Google Authenticator first to view passwords.", "error");
+      document.querySelector('[data-testid="totp-setup"]')?.scrollIntoView({ behavior: "smooth" });
+      return;
+    }
+    setRevealTarget(entry);
+  };
 
   const handleDelete = async () => {
     if (!deleteTarget) return;
@@ -135,9 +145,11 @@ export function PasswordVaultPage() {
       <PageHeader
         eyebrow="Security"
         title="Password Vault"
-        description="Securely store equipment credentials. Visible only to you. You will be notified 10 days before a password expires."
+        description="Securely store equipment credentials. Visible only to you; viewing a password needs a Google Authenticator code. You will be notified 10 days before a password expires."
         actions={<Button onClick={() => setShowAdd(!showAdd)}><Plus size={16} className="mr-1" />Add entry</Button>}
       />
+
+      {totpEnabled === false && <TotpSetupCard onEnabled={() => setTotpEnabled(true)} />}
 
       {/* Add form */}
       {showAdd && (
@@ -197,11 +209,10 @@ export function PasswordVaultPage() {
                 header: "Password",
                 render: (e) => (
                   <div className="flex items-center gap-2">
-                    <code className={`rounded bg-slate-100 px-2 py-0.5 text-xs font-mono ${revealed.has(e.id) ? "text-slate-800" : "text-slate-100 select-none"}`}>
-                      {revealed.has(e.id) ? e.password : "●".repeat(Math.min(e.password.length || 8, 16))}
-                    </code>
-                    <button onClick={() => toggleReveal(e.id)} className="text-slate-400 hover:text-slate-600">
-                      {revealed.has(e.id) ? <EyeOff size={14} /> : <Eye size={14} />}
+                    <code className="select-none rounded bg-slate-100 px-2 py-0.5 font-mono text-xs text-slate-500">••••••••</code>
+                    <button data-testid={`vault-view-${e.id}`} onClick={() => openReveal(e)} title="View (Google Authenticator code required)"
+                      className="flex items-center gap-1 text-xs font-semibold text-slate-400 hover:text-brand-600">
+                      <Eye size={14} /> View
                     </button>
                   </div>
                 ),
@@ -266,6 +277,8 @@ export function PasswordVaultPage() {
           </div>
         </Modal>
       )}
+
+      {revealTarget && <RevealPasswordDialog entry={revealTarget} onClose={() => setRevealTarget(null)} />}
 
       {/* Delete confirm */}
       {deleteTarget && (

@@ -27,6 +27,9 @@ import { BackupSchedulePage } from "./pages/BackupSchedulePage";
 import { PreventiveMaintenancePage } from "./pages/PreventiveMaintenancePage";
 import { PasswordVaultPage } from "./pages/PasswordVaultPage";
 import { AboutPage } from "./pages/AboutPage";
+import { DeactivateAllAccessPage } from "./pages/DeactivateAllAccessPage";
+import { FolderRequestsPage } from "./pages/FolderRequestsPage";
+import { ActiveInactiveUserReportPage } from "./pages/ActiveInactiveUserReportPage";
 
 export function App() {
   return (
@@ -43,7 +46,9 @@ export function App() {
             {/* Approver Master removed: approvers are managed through user roles */}
             <Route path="/approvers" element={<Navigate to="/users" replace />} />
             <Route path="/users" element={<RequireRole roles={["ADMIN"]}><UserManagementPage /></RequireRole>} />
-            <Route path="/inventory" element={<RequireRole roles={["ADMIN"]}><InventoryReportPage /></RequireRole>} />
+            {/* Reports module (Admin only by module mapping) */}
+            <Route path="/inventory" element={<InventoryReportPage />} />
+            <Route path="/reports/user-status" element={<ActiveInactiveUserReportPage />} />
 
             <Route path="/requests/new" element={<RequireRole roles={["EMPLOYEE"]}><CreateRequestPage /></RequireRole>} />
             <Route path="/requests/mine" element={<RequireRole roles={["EMPLOYEE"]}><MyRequestsPage /></RequireRole>} />
@@ -53,6 +58,8 @@ export function App() {
             <Route path="/uam/requests/new" element={<RequireRole roles={["EMPLOYEE", "ADMIN"]}><CreateUAMRequestPage /></RequireRole>} />
             <Route path="/uam/requests/for-others" element={<RequireRole roles={["EMPLOYEE", "ADMIN"]}><CreateUAMRequestPage key="for-others" forOthers /></RequireRole>} />
             <Route path="/uam/requests/:code" element={<UAMRequestDetailPage />} />
+            <Route path="/uam/deactivate-all" element={<RequireRole roles={["EMPLOYEE", "ADMIN"]}><DeactivateAllAccessPage /></RequireRole>} />
+            <Route path="/folder-requests" element={<FolderRequestsPage />} />
 
             <Route path="/asset-requests" element={<AssetRequestsPage />} />
             <Route path="/asset-requests/new" element={<RequireRole roles={["EMPLOYEE", "ADMIN", "INVENTORY_REQUESTOR"]}><CreateAssetRequestPage /></RequireRole>} />
@@ -61,7 +68,7 @@ export function App() {
             <Route path="/periodic-review" element={<RequireRole roles={["IT", "ADMIN"]}><PeriodicReviewPage /></RequireRole>} />
             <Route path="/backup-schedule" element={<RequireRole roles={["IT", "ADMIN"]}><BackupSchedulePage /></RequireRole>} />
             <Route path="/preventive-maintenance" element={<RequireRole roles={["IT", "ADMIN"]}><PreventiveMaintenancePage /></RequireRole>} />
-            <Route path="/vault" element={<PasswordVaultPage />} />
+            <Route path="/vault" element={<RequireRole roles={["IT", "ADMIN"]}><PasswordVaultPage /></RequireRole>} />
 
             <Route path="/approvals" element={<RequireRole roles={["HOD", "QA"]}><ApprovalsPage /></RequireRole>} />
             <Route path="/it-queue" element={<RequireRole roles={["IT"]}><ITRequestsPage /></RequireRole>} />

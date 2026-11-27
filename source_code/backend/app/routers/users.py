@@ -4,8 +4,10 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app import password_policy
+from app.constants import MODULE_GXP_IT
+from app.deps import require_module
 from app.database import get_db
-from app.deps import get_current_plant, get_current_user, get_optional_plant, require_role
+from app.deps import get_current_plant, get_current_user, get_optional_plant, get_session_modules, require_role
 from app.constants import ROLE_ADMIN
 from app.models import User
 from app.schemas import UserCreate, UserImportRequest, UserOut, UserUpdate
@@ -40,10 +42,15 @@ def _user_snap(user: User) -> dict:
 def whoami(
     current_user: User = Depends(get_current_user),
     plant: Optional[str] = Depends(get_current_plant),
+    modules: Optional[list[str]] = Depends(get_session_modules),
 ):
+    from app.constants import ROLE_MODULES
     out = UserOut.model_validate(current_user)
     out.selected_plant = plant
     out.password_expired = password_policy.is_expired(current_user)
+    out.allowed_modules = ROLE_MODULES.get(current_user.role, [])
+    # Legacy sessions (no modules chosen at login) may use every allowed module
+    out.selected_modules = modules if modules is not None else out.allowed_modules
     return out
 
 
@@ -85,7 +92,7 @@ def list_users(
     return users
 
 
-@router.post("", response_model=UserOut, status_code=status.HTTP_201_CREATED)
+@router.post("", response_model=UserOut, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_module(MODULE_GXP_IT))])
 def create_user(
     data: UserCreate,
     db: Session = Depends(get_db),
@@ -118,7 +125,7 @@ def create_user(
     return user
 
 
-@router.post("/import")
+@router.post("/import", dependencies=[Depends(require_module(MODULE_GXP_IT))])
 def import_users(
     data: UserImportRequest,
     db: Session = Depends(get_db),
@@ -168,7 +175,7 @@ def user_equipment_access(
     return user_access(db, employee_id=employee_id)
 
 
-@router.post("/{employee_id}/unlock")
+@router.post("/{employee_id}/unlock", dependencies=[Depends(require_module(MODULE_GXP_IT))])
 def unlock_user(
     employee_id: str,
     db: Session = Depends(get_db),
@@ -185,6 +192,28 @@ def unlock_user(
     return {"employee_id": employee_id, "locked": False}
 
 
+@router.post("/{employee_id}/reset-authenticator", dependencies=[Depends(require_module(MODULE_GXP_IT))])
+def reset_authenticator(
+    employee_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_role(ROLE_ADMIN)),
+):
+    """Lost phone: clear the user's Google Authenticator so they can set it up again."""
+    user = db.query(User).filter(User.employee_id == employee_id).first()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    was = "Enabled" if user.totp_enabled else "Not set up"
+    user.totp_secret_enc = None
+    user.totp_enabled = False
+    user.totp_last_step = None
+    user.totp_failed = 0
+    user.totp_locked_until = None
+    db.commit()
+    log_audit(db, current_user, "AUTHENTICATOR_RESET", f"Authenticator reset for {employee_id}",
+              entity=employee_id, field="Authenticator", old=was, new="Not set up")
+    return {"employee_id": employee_id, "totp_enabled": False}
+
+
 @router.get("/{employee_id}", response_model=UserOut)
 def get_user(employee_id: str, db: Session = Depends(get_db)):
     user = db.query(User).filter(User.employee_id == employee_id).first()
@@ -193,7 +222,7 @@ def get_user(employee_id: str, db: Session = Depends(get_db)):
     return user
 
 
-@router.put("/{employee_id}", response_model=UserOut)
+@router.put("/{employee_id}", response_model=UserOut, dependencies=[Depends(require_module(MODULE_GXP_IT))])
 def update_user(
     employee_id: str,
     data: UserUpdate,
@@ -225,7 +254,7 @@ def update_user(
     return user
 
 
-@router.patch("/{employee_id}/status")
+@router.patch("/{employee_id}/status", dependencies=[Depends(require_module(MODULE_GXP_IT))])
 def toggle_user_status(
     employee_id: str,
     db: Session = Depends(get_db),

@@ -19,13 +19,15 @@ from sqlalchemy import Boolean, Column, Integer, String, Date, DateTime, Text
 from sqlalchemy.orm import Session
 from datetime import datetime
 
+from app.constants import MODULE_GXP_IT
+from app.deps import require_module
 from app.database import get_db, Base
 from app.deps import get_current_user, get_current_plant, verify_current_password
 from app.models import Equipment, PreventiveMaintenanceEntry, User
 from app.audit import diff_and_log, log_audit
 from app.scheduling import next_due, overdue_details, require_not_future
 
-router = APIRouter(prefix="/api/preventive-maintenance", tags=["preventive-maintenance"])
+router = APIRouter(prefix="/api/preventive-maintenance", tags=["preventive-maintenance"], dependencies=[Depends(require_module(MODULE_GXP_IT))])
 
 
 # ---------------------------------------------------------------------------

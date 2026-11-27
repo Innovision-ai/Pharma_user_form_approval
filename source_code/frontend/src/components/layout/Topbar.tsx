@@ -7,7 +7,9 @@ import { Avatar } from "../ui/Avatar";
 import { Badge } from "../ui/Badge";
 import { api } from "../../lib/api";
 import { roleLabel } from "../../lib/roles";
-import { NAV_ITEMS } from "./Sidebar";
+import { navItemsFor } from "./Sidebar";
+import { ModuleSwitcher } from "./ModuleSwitcher";
+import { moduleDef } from "../../lib/modules";
 import { ChangePasswordDialog } from "../ChangePasswordDialog";
 
 const ROLE_TONE: Record<string, "blue" | "amber" | "purple" | "green" | "slate"> = { EMPLOYEE: "blue", HOD: "amber", QA: "purple", IT: "green", ADMIN: "slate", INVENTORY_REQUESTOR: "green" };
@@ -17,7 +19,9 @@ const TITLES: Record<string, string> = {
   "/audit": "Audit Trail", "/notifications": "Notifications", "/uam/requests": "Requests", "/uam/requests/new": "Create Request", "/uam/requests/for-others": "Request for Others",
   "/asset-requests": "Asset Requests", "/asset-requests/new": "New Asset Request", "/periodic-review": "Periodic Review Management",
   "/preventive-maintenance": "Preventive Maintenance Management", "/backup-schedule": "Backup Schedule Management",
-  "/vault": "Password Vault", "/about": "About",
+  "/vault": "Password Vault", "/about": "About", "/uam/deactivate-all": "Deactivate All My Access",
+  "/folder-requests": "Folder / Project Requests", "/folder-requests/new": "Raise Folder / Project Request",
+  "/reports/user-status": "Active / Inactive User Report",
 };
 
 function pageTitle(path: string) {
@@ -33,7 +37,7 @@ interface SearchHit { key: string; group: string; label: string; sub?: string; t
 
 /** Workspace search (Ctrl/⌘ + K): pages, equipment, requests and asset requests. */
 function SearchPalette({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { currentUser } = useAuth();
+  const { currentUser, selectedModules } = useAuth();
   const navigate = useNavigate();
   const [query, setQuery] = useState("");
   const [records, setRecords] = useState<SearchHit[]>([]);
@@ -67,13 +71,12 @@ function SearchPalette({ open, onClose }: { open: boolean; onClose: () => void }
   const hits = useMemo(() => {
     if (!currentUser) return [];
     const q = query.trim().toLowerCase();
-    const pages: SearchHit[] = NAV_ITEMS
-      .filter((n) => !n.roles || n.roles.includes(currentUser.role))
+    const pages: SearchHit[] = navItemsFor(selectedModules, currentUser.role)
       .map((n) => ({ key: `page-${n.to}`, group: "Pages", label: n.label, to: n.to }));
     const all = [...pages, ...records];
     if (!q) return pages;
     return all.filter((h) => `${h.label} ${h.sub ?? ""}`.toLowerCase().includes(q)).slice(0, 30);
-  }, [query, records, currentUser]);
+  }, [query, records, currentUser, selectedModules]);
 
   useEffect(() => setActive(0), [query]);
 
@@ -126,7 +129,7 @@ function SearchPalette({ open, onClose }: { open: boolean; onClose: () => void }
 }
 
 export function Topbar({ onMenu }: { onMenu: () => void }) {
-  const { currentUser, plant, logout } = useAuth();
+  const { currentUser, plant, logout, activeModule } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [searchOpen, setSearchOpen] = useState(false);
@@ -159,7 +162,7 @@ export function Topbar({ onMenu }: { onMenu: () => void }) {
         <button type="button" onClick={onMenu} aria-label="Open navigation" className="rounded-xl p-2 text-slate-500 hover:bg-white/60 hover:text-slate-900 transition lg:hidden"><Menu size={19} /></button>
         <div className="min-w-0">
           <p className="truncate text-base font-extrabold tracking-tight text-slate-900">{pageTitle(location.pathname)}</p>
-          <p className="hidden text-xs text-slate-400 font-medium sm:block">Qualizone <span className="mx-1 text-slate-300">·</span> Plant {plant}</p>
+          <p className="hidden text-xs text-slate-400 font-medium sm:block">{activeModule ? moduleDef(activeModule).label : "Qualizone"} <span className="mx-1 text-slate-300">·</span> Plant {plant}</p>
         </div>
       </div>
       <div className="flex items-center gap-2 sm:gap-3">
@@ -179,6 +182,7 @@ export function Topbar({ onMenu }: { onMenu: () => void }) {
         >
           <Bell size={18} />
         </button>
+        <ModuleSwitcher />
         <Badge tone="blue" className="hidden sm:inline-flex">{plant}</Badge>
         <div className="hidden h-7 w-px bg-slate-200/60 sm:block" />
         <div className="relative" ref={menuRef}>

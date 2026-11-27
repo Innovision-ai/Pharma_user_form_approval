@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Search, Printer, FileDown, Columns3 } from "lucide-react";
+import { Search, Printer, FileDown, Columns3, RotateCcw } from "lucide-react";
 import { api } from "../lib/api";
 import type { Equipment } from "../types";
 import { Card } from "../components/ui/Card";
@@ -94,6 +94,11 @@ export function InventoryReportPage() {
     );
   }, [items, search]);
 
+  const resetFilters = () => {
+    setSearch("");
+    setFilters({ status: "all", plant: "", system_type: "" });
+  };
+
   const activeCount = filtered.filter((e) => e.active).length;
   const retiredCount = filtered.filter((e) => !e.active).length;
 
@@ -127,30 +132,12 @@ export function InventoryReportPage() {
         description="Complete equipment inventory with computerized system details. Print it or save it as PDF."
         actions={
           <div className="flex gap-2">
-            <Button variant="secondary" onClick={() => setShowColPicker((v) => !v)}><Columns3 size={15} /> Columns</Button>
             <Button variant="secondary" onClick={handlePrint}><Printer size={15} /> Print</Button>
             <Button onClick={handlePdf}><FileDown size={15} /> Export PDF</Button>
           </div>
         }
       />
       </div>
-
-      {/* Column picker */}
-      {showColPicker && (
-        <Card className="no-print">
-          <div className="p-4">
-            <p className="text-xs font-bold uppercase tracking-widest text-slate-500 mb-3">Select columns to display</p>
-            <div className="flex flex-wrap gap-2">
-              {COLUMN_KEYS.map((k) => (
-                <label key={k} className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-sm hover:bg-slate-50">
-                  <input type="checkbox" checked={visibleCols.includes(k)} onChange={() => toggleCol(k)} className="rounded" />
-                  {COLUMN_HEADERS[k] ?? k}
-                </label>
-              ))}
-            </div>
-          </div>
-        </Card>
-      )}
 
       {/* Summary cards */}
       <div className="no-print grid grid-cols-3 gap-4">
@@ -174,28 +161,48 @@ export function InventoryReportPage() {
         </Card>
       </div>
 
-      {/* Filters */}
-      <div className="no-print surface flex flex-col gap-3 p-4 sm:flex-row sm:items-center flex-wrap">
-        <div className="relative flex-1 min-w-[200px]">
+      {/* R-02: filters in one row: Search -> Status -> Plant -> System Type -> Columns, Reset */}
+      <div data-testid="filters-row" className="no-print surface flex flex-wrap items-center gap-3 p-4 xl:flex-nowrap">
+        <div className="relative min-w-[220px] flex-1">
           <Search size={16} className="absolute left-3 top-3 text-slate-400" />
-          <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search name, code, application, CS ID..." className="pl-9" />
+          <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search name, code, application, CS ID..." className="pl-9" aria-label="Search" />
         </div>
-        <Select value={filters.status} onChange={(e) => setFilters({ ...filters, status: e.target.value })}>
+        <div className="w-full shrink-0 sm:w-44"><Select value={filters.status} onChange={(e) => setFilters({ ...filters, status: e.target.value })} aria-label="Status">
           <option value="all">All Status</option>
           <option value="active">Active Only</option>
           <option value="retired">Retired Only</option>
-        </Select>
-        <Select value={filters.plant} onChange={(e) => setFilters({ ...filters, plant: e.target.value })}>
+        </Select></div>
+        <div className="w-full shrink-0 sm:w-44"><Select value={filters.plant} onChange={(e) => setFilters({ ...filters, plant: e.target.value })} aria-label="Plant">
           <option value="">All Plants</option>
           {PLANT_OPTIONS.map((p) => <option key={p} value={p}>{p}</option>)}
-        </Select>
-        <Select value={filters.system_type} onChange={(e) => setFilters({ ...filters, system_type: e.target.value })}>
+        </Select></div>
+        <div className="w-full shrink-0 sm:w-44"><Select value={filters.system_type} onChange={(e) => setFilters({ ...filters, system_type: e.target.value })} aria-label="System Type">
           <option value="">All System Types</option>
           {SYSTEM_TYPE_OPTIONS.map((t) => <option key={t} value={t}>{t}</option>)}
-        </Select>
+        </Select></div>
+        <Button variant="secondary" onClick={() => setShowColPicker((v) => !v)} aria-expanded={showColPicker}><Columns3 size={15} /> Columns</Button>
+        <Button variant="ghost" onClick={resetFilters}><RotateCcw size={15} /> Reset</Button>
       </div>
 
-      <Card>
+      {/* Column picker */}
+      {showColPicker && (
+        <Card className="no-print">
+          <div className="p-4">
+            <p className="text-xs font-bold uppercase tracking-widest text-slate-500 mb-3">Select columns to display</p>
+            <div className="flex flex-wrap gap-2">
+              {COLUMN_KEYS.map((k) => (
+                <label key={k} className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-sm hover:bg-slate-50">
+                  <input type="checkbox" checked={visibleCols.includes(k)} onChange={() => toggleCol(k)} className="rounded" />
+                  {COLUMN_HEADERS[k] ?? k}
+                </label>
+              ))}
+            </div>
+          </div>
+        </Card>
+      )}
+
+      {/* R-03: bounded table with its own horizontal scroll */}
+      <Card className="print:[&_.overflow-auto]:!max-h-none print:[&_.overflow-auto]:!overflow-visible" data-testid="inventory-table">
         {loading ? (
           <div className="space-y-3 p-6">{Array.from({ length: 6 }).map((_, i) => <div key={i} className="skeleton h-12" />)}</div>
         ) : (
@@ -203,6 +210,7 @@ export function InventoryReportPage() {
             rows={filtered}
             rowKey={(e) => e.equipment_code}
             emptyMessage="No equipment found matching the current filters."
+            maxHeight="fill"
             columns={[
               ...(visibleCols.includes("equipment_code") ? [{ header: "Code", render: (e: Equipment) => <span className="font-medium">{e.equipment_code}</span> }] : []),
               ...(visibleCols.includes("name") ? [{ header: "Equipment Name", render: (e: Equipment) => e.name }] : []),

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useLocation, useParams } from "react-router-dom";
 import { api, type ESign } from "../lib/api";
 import { useAuth } from "../context/AuthContext";
 import { formatDate, formatDateTime } from "../lib/format";
@@ -65,6 +65,7 @@ function Info({ label, value }: { label: string; value?: string | null }) {
 
 export function UAMRequestDetailPage() {
   const { code } = useParams<{ code: string }>();
+  const location = useLocation();
   const { currentUser } = useAuth();
   const { showToast } = useToast();
   const [request, setRequest] = useState<UAMRequest | null>(null);
@@ -89,6 +90,9 @@ export function UAMRequestDetailPage() {
 
   const uid = currentUser?.employee_id;
   const s = request.status;
+  // Back to the list the request was opened from (filters kept in its URL)
+  const backTo = (location.state as { from?: string } | null)?.from
+    ?? (request.template === "FOLDER_PROJECT" ? "/folder-requests" : "/uam/requests");
   const assignee = stageAssignee(request);
   const isExecution = EXECUTION_STAGES.includes(s);
   const isMyStage = !CLOSED.includes(s) && (
@@ -157,11 +161,18 @@ export function UAMRequestDetailPage() {
     <div className="mx-auto max-w-4xl space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <Link to="/uam/requests" className="text-sm font-medium text-brand-600 hover:underline">&larr; Requests</Link>
+          <Link to={backTo} className="text-sm font-medium text-brand-600 hover:underline">&larr; Back to list</Link>
           <p className="mt-2 text-xs font-semibold uppercase tracking-wide text-slate-400">Request</p>
           <h1 className="text-xl font-bold text-slate-900">{request.request_code}</h1>
         </div>
-        <StatusBadge status={s} />
+        <div className="flex flex-col items-end gap-1">
+          <StatusBadge status={s} />
+          {request.pending_stage && (
+            <span className="text-xs text-slate-500" data-testid="pending-with">
+              Pending with {request.pending_stage}{request.pending_with ? ` · ${request.pending_with}` : ""}
+            </span>
+          )}
+        </div>
       </div>
 
       {autoFrom && (

@@ -8,7 +8,7 @@ from app.config import CORS_ORIGIN_REGEX, CORS_ORIGINS
 from app.database import Base, SessionLocal, engine
 from app.models import Equipment
 from app.schema_compat import ensure_compatible_schema
-from app.routers import admin, approvers, audit, dashboard, equipment, notifications, requests, users, auth, uam_requests
+from app.routers import admin, approvers, audit, dashboard, equipment, notifications, requests, users, auth, uam_requests, reports
 from app.routers import asset_requests, periodic_review, backup_schedule, preventive_maintenance, password_vault, meta
 from app.routers import attachments, jobs
 from app import seed
@@ -67,6 +67,7 @@ app.include_router(password_vault.router)
 app.include_router(meta.router)
 app.include_router(attachments.router)
 app.include_router(jobs.router)
+app.include_router(reports.router)
 
 
 @app.on_event("startup")
