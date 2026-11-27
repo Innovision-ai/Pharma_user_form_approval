@@ -69,7 +69,10 @@ def login(page: Page, user: str, plant: str = "P1", modules: list[str] | None = 
             box.click()
     page.get_by_role("button", name="Sign In").click()
     page.wait_for_url(lambda u: "/login" not in u, timeout=30000)
-    page.wait_for_load_state("networkidle")
+    try:
+        page.wait_for_load_state("networkidle", timeout=30000)
+    except Exception:  # noqa: BLE001 - live API can keep a request open; the shell is already loaded
+        page.locator("aside nav").wait_for(timeout=30000)
 
 
 def esign(page: Page, reason="UI test e-signature"):
@@ -625,7 +628,8 @@ def t_ui_requirements(page: Page):
     rep = page.locator("[data-testid=user-status-report]")
     rep.wait_for(timeout=20000)
     page.locator("[data-testid=report-section]").first.wait_for(timeout=30000)
-    sec = page.locator("[data-testid=report-section]").first.inner_text().upper()
+    with_users = page.locator("[data-testid=report-section]", has=page.locator("table"))
+    sec = (with_users.first if with_users.count() else page.locator("[data-testid=report-section]").first).inner_text().upper()
     check("R-05", "report columns Sr. No, full name, user ID, role, status",
           all(c.upper() in sec for c in ("Sr. No", "User Full Name", "User ID on System", "User Role on System", "User Status on System")), sec[:300])
     shot(page, "20-user-status-report")
@@ -657,13 +661,16 @@ def t_requests(page: Page):
     action = main.locator("[data-testid=field-action]")
     # Q-04: Self + Modify lists only equipment where the user holds an ID (none yet on the new one)
     action.select_option("MODIFY")
-    page.wait_for_timeout(1200)
+    page.wait_for_timeout(4000)
     eq_opts = main.locator("select[aria-label=Equipment] option").evaluate_all("els => els.map(e => e.value)") \
         if main.locator("select[aria-label=Equipment]").count() else []
     check("Q-04", "Modify lists only equipment with existing access", code not in eq_opts, eq_opts[:5])
     action.select_option("CREATE")
-    page.wait_for_timeout(1200)
     eq_select = main.locator("select[aria-label=Equipment]")
+    try:  # the live API can take a few seconds to return the action's equipment list
+        eq_select.locator(f"option[value='{code}']").wait_for(state="attached", timeout=30000)
+    except Exception:  # noqa: BLE001
+        pass
     check(74, "equipment selectable from dropdown (Create: no existing ID)",
           eq_select.locator(f"option[value='{code}']").count() == 1, code)
     eq_select.select_option(code)
@@ -793,10 +800,10 @@ def t_requests(page: Page):
     page.locator("div.fixed.inset-0").last.get_by_role("button", name=re.compile("^Close$")).last.click()
     # Request for others: deactivation lists the people holding an ID on the machine
     page.goto(f"{BASE}/uam/requests/for-others")
-    page.wait_for_load_state("networkidle")
     fo = page.locator("main")
+    fo.locator("select[aria-label='Action']").wait_for(timeout=30000)
     fo.locator("select[aria-label='Action']").select_option("DEACTIVATE")
-    page.wait_for_timeout(2000)
+    fo.locator(f"select[aria-label='Equipment'] option[value='{code}']").wait_for(state="attached", timeout=30000)
     fo.locator("select[aria-label='Equipment']").select_option(code)
     page.wait_for_timeout(2500)
     users_opts = fo.locator("select[aria-label='Beneficiary user'] option").all_inner_texts() if fo.locator("select[aria-label='Beneficiary user']").count() else []
