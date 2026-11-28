@@ -162,8 +162,8 @@ export function InventoryReportPage() {
       </div>
 
       {/* R-02: filters in one row: Search -> Status -> Plant -> System Type -> Columns, Reset */}
-      <div data-testid="filters-row" className="no-print surface flex flex-wrap items-center gap-3 p-4 xl:flex-nowrap">
-        <div className="relative min-w-[220px] flex-1">
+      <div data-testid="filters-row" className="no-print surface flex flex-wrap items-center gap-3 p-4">
+        <div className="relative min-w-[160px] flex-1">
           <Search size={16} className="absolute left-3 top-3 text-slate-400" />
           <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search name, code, application, CS ID..." className="pl-9" aria-label="Search" />
         </div>

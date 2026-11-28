@@ -306,7 +306,7 @@ export function UserManagementPage() {
       </div>
 
       {/* R-04: search, role, plant and status filters in one row */}
-      <div data-testid="filters-row" className="no-print surface flex flex-wrap items-center gap-3 p-4 xl:flex-nowrap">
+      <div data-testid="filters-row" className="no-print surface flex flex-wrap items-center gap-3 p-4">
         <div className="relative min-w-[220px] flex-1">
           <Search size={16} className="absolute left-3 top-3 text-slate-400" />
           <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search by name, ID, email, department..." className="pl-9" aria-label="Search" />

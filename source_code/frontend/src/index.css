@@ -121,3 +121,38 @@ textarea {
   tr { page-break-inside: avoid; break-inside: avoid; opacity: 1 !important; transform: none !important; }
   .surface, .glass-panel { box-shadow: none !important; border: none !important; background: #fff !important; backdrop-filter: none !important; }
 }
+
+/* Always-visible scrollbars: Chrome / Edge on Windows 11 otherwise use overlay scrollbars that
+   stay hidden until hovered, so wide tables looked as if they could not scroll sideways. */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 12px;
+}
+::-webkit-scrollbar-track {
+  background: #eef2f7;
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb {
+  background: #a5b4c8;
+  border-radius: 9999px;
+  border: 2px solid #eef2f7;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #6b7f99;
+}
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+@supports (-moz-appearance: none) {
+  * {
+    scrollbar-width: auto;
+    scrollbar-color: #a5b4c8 #eef2f7;
+  }
+}
+
+@media print {
+  .table-scroll {
+    max-height: none !important;
+    overflow: visible !important;
+  }
+}
