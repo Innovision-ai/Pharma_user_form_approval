@@ -9,7 +9,7 @@ import { RequestForm } from "../components/requests/RequestForm";
 export function CreateUAMRequestPage({ forOthers = false }: { forOthers?: boolean }) {
   const navigate = useNavigate();
   return (
-    <div className="mx-auto max-w-4xl space-y-6">
+    <div className="mx-auto max-w-5xl space-y-6">
       <PageHeader
         eyebrow="User Request Management"
         title="Create Request"
