@@ -14,7 +14,7 @@ from typing import Optional
 
 from app.deps import get_current_plant, get_current_user, get_session_modules, module_selected
 from app.constants import MODULE_FOLDER_REQUESTS, MODULE_USER_REQUESTS
-from app.models import AccessRequest, Equipment, UAMRequest, User
+from app.models import AccessRequest, Equipment, UAMBulkRequest, UAMRequest, User
 from app.schemas import DashboardSummary
 
 router = APIRouter(prefix="/api/dashboard", tags=["dashboard"])
@@ -60,8 +60,10 @@ def get_summary(
     )
     user_equipment_count = len({r.equipment_code for r in completed_for_user})
 
+    from app.routers.uam_requests import visible_line_clause
     user_pending_actions = (
         db.query(UAMRequest)
+        .filter(visible_line_clause())
         .filter(
             ((UAMRequest.reviewer_id == uid) & (UAMRequest.status == UAM_STATUS_PENDING_REVIEW))
             | ((UAMRequest.department_approver_id == uid) & (UAMRequest.status == UAM_STATUS_PENDING_DEPARTMENT))
@@ -70,7 +72,12 @@ def get_summary(
             | ((UAMRequest.employee_id == uid) & (UAMRequest.status.in_([UAM_STATUS_PENDING_ACK, UAM_STATUS_CORRECTION])))
         )
         .count()
-    )
+    ) + db.query(UAMBulkRequest).filter(
+        ((UAMBulkRequest.reviewer_id == uid) & (UAMBulkRequest.status == UAM_STATUS_PENDING_REVIEW))
+        | ((UAMBulkRequest.department_approver_id == uid) & (UAMBulkRequest.status == UAM_STATUS_PENDING_DEPARTMENT))
+        | ((UAMBulkRequest.qa_approver_id == uid) & (UAMBulkRequest.status == UAM_STATUS_PENDING_QA))
+        | ((UAMBulkRequest.employee_id == uid) & (UAMBulkRequest.status == UAM_STATUS_CORRECTION))
+    ).count()
 
     # Validation alerts
     threshold = local_today() - timedelta(days=60)
@@ -80,7 +87,7 @@ def get_summary(
     )
 
     plant = token_plant or current_user.plant
-    uam_q = db.query(UAMRequest).filter(UAMRequest.plant == plant)
+    uam_q = db.query(UAMRequest).filter(UAMRequest.plant == plant, visible_line_clause())
     if current_user.role != "ADMIN":
         uam_q = uam_q.filter(
             (UAMRequest.employee_id == uid) | (UAMRequest.reviewer_id == uid)
@@ -98,7 +105,7 @@ def get_summary(
     # D-03/D-04: requests still pending, role-scoped (Admin: whole plant; others: waiting
     # on me or raised by me), limited to the request modules open in this session
     from app.routers.uam_requests import STAGE_LABELS
-    pend_q = db.query(UAMRequest).filter(UAMRequest.plant == plant,
+    pend_q = db.query(UAMRequest).filter(UAMRequest.plant == plant, visible_line_clause(),
                                          UAMRequest.status.in_(list(STAGE_LABELS)))
     if current_user.role != "ADMIN":
         pend_q = pend_q.filter(
@@ -113,6 +120,22 @@ def get_summary(
     if not module_selected(modules, MODULE_USER_REQUESTS):
         pend_q = pend_q.filter(UAMRequest.template == "FOLDER_PROJECT")
     pending_review = [uam_out(r) for r in pend_q.order_by(UAMRequest.created_at.desc()).limit(25).all()]
+
+    # Bulk requests still in approval: one item per bulk (its lines are hidden above)
+    pending_bulk = []
+    if module_selected(modules, MODULE_USER_REQUESTS):
+        from app.routers.uam_bulk import APPROVAL_STAGES as BULK_APPROVAL, _bulk_out
+        bq = db.query(UAMBulkRequest).filter(
+            UAMBulkRequest.plant == plant,
+            UAMBulkRequest.status.in_(list(BULK_APPROVAL) + [UAM_STATUS_CORRECTION]))
+        if current_user.role != "ADMIN":
+            bq = bq.filter(
+                (UAMBulkRequest.employee_id == uid)
+                | ((UAMBulkRequest.reviewer_id == uid) & (UAMBulkRequest.status == UAM_STATUS_PENDING_REVIEW))
+                | ((UAMBulkRequest.department_approver_id == uid) & (UAMBulkRequest.status == UAM_STATUS_PENDING_DEPARTMENT))
+                | ((UAMBulkRequest.qa_approver_id == uid) & (UAMBulkRequest.status == UAM_STATUS_PENDING_QA))
+            )
+        pending_bulk = [_bulk_out(db, b) for b in bq.order_by(UAMBulkRequest.created_at.desc()).limit(25).all()]
 
     return DashboardSummary(
         total_equipment=total_equipment,
@@ -130,4 +153,5 @@ def get_summary(
         recent_uam_requests=recent_uam,
         equipment_accessed=equipment_accessed,
         pending_review_requests=pending_review,
+        pending_bulk_requests=pending_bulk,
     )

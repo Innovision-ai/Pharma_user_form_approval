@@ -6,6 +6,7 @@
 Creates test records (equipment, requests). Prints PASS/FAIL per sheet row and
 saves a screenshot per section into out_dir.
 """
+import os
 import re
 import sys
 import time
@@ -174,10 +175,51 @@ def t_login(page: Page):
 def t_shell(page: Page):
     # Only the selected module is open; direct URLs to other modules are denied
     login(page, "EMP001", "P1", ["user_requests"])
-    check("MOD", "switcher shows only the selected module", page.locator("[data-testid=module-switcher]").is_disabled())
+    sw = page.locator("[data-testid=module-switcher]")
+    check("MOD", "switcher stays usable when only one module was ticked (role allows more)", not sw.is_disabled())
+    sw.click()
+    listed = [t.strip() for t in page.locator("[data-testid=module-menu] [role=option]").all_inner_texts()]
+    check("MOD", "dropdown lists every module the role allows, opened or not",
+          any("User Request Management" in t for t in listed) and any("Master Management" in t for t in listed)
+          and any("Folder Request Management" in t for t in listed) and not any("GxP" in t for t in listed), listed)
+    page.keyboard.press("Escape")
+    page.locator("header button[aria-haspopup='menu']").click()
+    prof = page.locator("[data-testid=profile-modules]").inner_text()
+    check("MOD", "profile menu has the same Switch module list", "Master Management" in prof and "Folder Request Management" in prof, prof)
+    page.keyboard.press("Escape")
+    page.mouse.click(700, 500)
+    # Open another module from the profile menu, with no new sign-in
+    token_before = page.evaluate("localStorage.getItem('pharma-jwt-token')")
+    page.locator("header button[aria-haspopup='menu']").click()
+    page.locator("[data-testid=profile-module-master]").click()
+    page.wait_for_timeout(1200)
+    nav_master = [t.strip() for t in page.locator("aside nav a").all_inner_texts() if t.strip()]
+    check("MOD", "profile menu opens an unopened module without signing in again",
+          "Asset Request" in nav_master and "/login" not in page.url and "Master Management" in page.locator("header").inner_text(), nav_master)
+    check("MOD", "session token is renewed for the new module", page.evaluate("localStorage.getItem('pharma-jwt-token')") != token_before)
     page.goto(f"{BASE}/asset-requests")
     page.wait_for_load_state("networkidle")
-    check("MOD", "direct URL of an unselected module denied", "Module not open" in page.locator("main").inner_text())
+    check("MOD", "the newly opened module's pages now load", "Module not open" not in page.locator("main").inner_text())
+    # Top-bar dropdown opens another one
+    page.locator("[data-testid=module-switcher]").click()
+    page.locator("[data-testid=switch-module-folder_requests]").click()
+    page.wait_for_timeout(1200)
+    check("MOD", "top-bar dropdown opens another module",
+          "Raise Folder / Project Request" in page.locator("aside nav").inner_text() and "/login" not in page.url)
+    # A module the role allows but that is not open: the page offers to open it
+    login(page, "EMP001", "P1", ["user_requests"])
+    page.goto(f"{BASE}/asset-requests")
+    page.wait_for_load_state("networkidle")
+    gate = page.locator("main").inner_text()
+    check("MOD", "direct URL of an unopened module offers to open it", "Module not open" in gate and page.locator("[data-testid=open-module-btn]").count() == 1, gate[:200])
+    page.locator("[data-testid=open-module-btn]").click()
+    page.wait_for_timeout(1500)
+    check("MOD", "Open button opens the module and shows the page", "Module not open" not in page.locator("main").inner_text())
+    # A module the role cannot open is not offered
+    page.goto(f"{BASE}/vault")
+    page.wait_for_load_state("networkidle")
+    gate = page.locator("main").inner_text()
+    check("MOD", "a module the role cannot open is not offered", "Module not open" in gate and page.locator("[data-testid=open-module-btn]").count() == 0, gate[:200])
 
     login(page, "ADM001", "P1")
     body = page.locator("body").inner_text()
@@ -763,6 +805,10 @@ def t_requests(page: Page):
     page.goto(f"{BASE}/uam/requests/{req_code}")
     page.wait_for_load_state("networkidle")
     main = page.locator("main")
+    check("IT1", "IT step offers Reject and Complete execution, no send-back",
+          main.get_by_role("button", name="Reject").count() == 1
+          and main.get_by_role("button", name=re.compile("Complete execution")).count() == 1
+          and main.get_by_role("button", name=re.compile("Send back|Correction")).count() == 0)
     main.get_by_placeholder("ID created on the system").fill("emp001.hplc")
     main.locator("input[type=password]").first.fill("Temp@1234")
     main.get_by_role("button", name=re.compile("Complete execution|Execute")).click()
@@ -818,6 +864,139 @@ def t_requests(page: Page):
     shot(page, "17-equipment-users")
 
 
+API = os.environ.get("UI_API_BASE", "http://localhost:8000").rstrip("/")
+
+
+def api_token(page: Page, user: str) -> dict:
+    r = page.request.post(f"{API}/api/auth/login", form={"username": user, "password": PW, "plant": "P1"})
+    return {"Authorization": "Bearer " + r.json()["access_token"]}
+
+
+@section("bulk")
+def t_bulk(page: Page):
+    """Bulk request: + adds equipment, one HOD / QA decision for all, then one request per equipment for IT."""
+    adm = api_token(page, "ADM001")
+    codes = []
+    for i, typ in ((1, "Instrument"), (2, "Software")):
+        r = page.request.post(f"{API}/api/equipment", headers=adm, data={
+            "name": f"UI Bulk {i} {TAG}", "type": typ, "location": "R&D", "plant": "P1",
+            "allowed_roles": ["Analyst"], "system_type": typ, "gamp_category": "4",
+            "validation_status": "under_validation", "backup_include": False, "periodic_review_frequency": 12})
+        codes.append(r.json().get("equipment_code"))
+    check("BULK", "two extra equipment prepared for the bulk test", all(codes), codes)
+    if not all(codes):
+        return
+
+    login(page, "EMP001", "P1")
+    page.goto(f"{BASE}/uam/requests")
+    page.wait_for_load_state("networkidle")
+    page.locator("[data-testid=create-request-btn]").click()
+    page.locator("[data-testid=request-tab-self]").wait_for(timeout=15000)
+    main = page.locator("main")
+    check("BULK", "no + before the first equipment is started", page.locator("[data-testid=add-line]").count() == 0)
+
+    line1 = page.locator("[data-testid=line-1]")
+    line1.locator("select[aria-label=Action]").select_option("CREATE")
+    line1.locator(f"select[aria-label=Equipment] option[value='{codes[0]}']").wait_for(state="attached", timeout=30000)
+    line1.locator("select[aria-label=Equipment]").select_option(codes[0])
+    line1.locator("select[aria-label='IT executor']").select_option("IT001")
+    check("BULK", "+ appears once the first equipment is filled in", page.locator("[data-testid=add-line]").count() == 1)
+    page.locator("[data-testid=add-line]").click()
+
+    line2 = page.locator("[data-testid=line-2]")
+    line2.locator("select[aria-label=Action]").select_option("CREATE")
+    # each equipment has its own template: line 2 is a QC (software) request
+    line2.locator("select[aria-label=Template]").select_option("QC")
+    line2.locator(f"select[aria-label=Equipment] option[value='{codes[1]}']").wait_for(state="attached", timeout=30000)
+    opts2 = line2.locator("select[aria-label=Equipment] option").evaluate_all("els => els.map(e => e.value)")
+    check("BULK", "each equipment has its own template (QC line lists software, not the Manufacturing equipment)",
+          codes[0] not in opts2 and codes[1] in opts2, opts2)
+    line2.locator("select[aria-label=Equipment]").select_option(codes[1])
+    line2.locator("select[aria-label='IT executor']").select_option("ADM001")
+    check("BULK", "every equipment has its own IT executor, none in workflow assignments",
+          main.locator("select[aria-label='IT executor']").count() == 2, main.locator("select[aria-label='IT executor']").count())
+    check("BULK", "lines can have different templates",
+          line1.locator("select[aria-label=Template]").input_value() == "MANUFACTURING"
+          and line2.locator("select[aria-label=Template]").input_value() == "QC")
+    check("BULK", "no department approver in the workflow (User -> HOD -> QA -> IT)",
+          main.locator("select[aria-label='Department approver']").count() == 0)
+
+    main.locator("select[aria-label=Reviewer]").select_option("HOD001")
+    main.locator("select[aria-label='QA approver']").select_option("QA001")
+    main.get_by_placeholder("Describe the business need and the requested change...").fill("UI bulk access request")
+    main.locator("[role=radiogroup][aria-label='Are all required trainings completed?']").get_by_text("NA", exact=True).click()
+    main.get_by_placeholder("e.g. Read-only access, no SOP training required").fill("Read-only access")
+    shot(page, "30-bulk-form")
+    main.get_by_role("button", name="Review request").click()
+    review = page.locator("[data-testid=review-step]")
+    review.wait_for(timeout=10000)
+    lines_tbl = page.locator("[data-testid=review-lines]").inner_text()
+    check("BULK", "review lists every equipment with its IT executor",
+          codes[0] in lines_tbl and codes[1] in lines_tbl and "IT001" in lines_tbl and "ADM001" in lines_tbl
+          and "Manufacturing" in lines_tbl and "QC" in lines_tbl, lines_tbl[:300])
+    page.locator("[data-testid=confirm-submit]").click()
+    esign(page, "Bulk access")
+    page.locator("[data-testid=submit-success]").wait_for(timeout=30000)
+    bulk_code = page.locator("[data-testid=submitted-code]").inner_text().strip()
+    check("BULK", "bulk gets one shared number YY-NNNNNN and shows the equipment count",
+          re.match(r"^\d{2}-\d{6}$", bulk_code) is not None and page.locator("[data-testid=submitted-count]").inner_text().strip() == "2", bulk_code)
+    shot(page, "31-bulk-submitted")
+
+    # HOD: one row, one table, one decision
+    login(page, "HOD001", "P1")
+    page.goto(f"{BASE}/uam/requests")
+    page.wait_for_load_state("networkidle")
+    row = wait_row(page, bulk_code, r"Bulk")
+    check("BULK", "HOD sees the bulk as one row (not one per equipment)",
+          "Bulk" in row and page.locator("main").inner_text().count(f"{bulk_code}.") == 0, row[:200])
+    page.goto(f"{BASE}/uam/bulk/{bulk_code}")
+    page.locator("[data-testid=bulk-lines]").wait_for(timeout=20000)
+    page.locator("[data-testid=bulk-lines] tbody tr").first.wait_for(timeout=20000)
+    check("BULK", "HOD reviews the equipment in a table", page.locator("[data-testid=bulk-lines] tbody tr").count() == 2)
+    mainh = page.locator("main")
+    check("BULK", "single decision for the whole bulk",
+          mainh.get_by_role("button", name="Approve all").count() == 1
+          and mainh.get_by_role("button", name="Reject all").count() == 1
+          and mainh.get_by_role("button", name=re.compile("Send back all")).count() == 1)
+    shot(page, "32-bulk-hod")
+    mainh.get_by_role("button", name="Approve all").click()
+    esign(page, "Reviewed bulk")
+    toast_text(page, r"(?i)waiting on QA")
+    check("BULK", "HOD approval moves the whole bulk to QA", "QA" in page.locator("main").inner_text())
+
+    # QA approves -> lines split
+    login(page, "QA001", "P1")
+    page.goto(f"{BASE}/uam/bulk/{bulk_code}")
+    page.locator("[data-testid=bulk-lines] tbody tr").first.wait_for(timeout=20000)
+    page.locator("main").get_by_role("button", name="Approve all").click()
+    esign(page, "QA approved bulk")
+    toast_text(page, r"(?i)Each equipment is now its own request")
+    split = page.locator("main").inner_text()
+    check("BULK", "after QA each equipment becomes <ID>.1 / <ID>.2",
+          f"{bulk_code}.1" in split and f"{bulk_code}.2" in split, split[:300])
+    shot(page, "33-bulk-released")
+
+    # IT: each executor only sees their own line
+    login(page, "IT001", "P1")
+    page.goto(f"{BASE}/uam/requests")
+    page.wait_for_load_state("networkidle")
+    it_txt = toast_text(page, rf"{re.escape(bulk_code)}\.1")
+    check("BULK", "IT001 sees only its own line (.1)", f"{bulk_code}.1" in it_txt and f"{bulk_code}.2" not in it_txt)
+    page.goto(f"{BASE}/uam/requests/{bulk_code}.1")
+    page.locator("main h1").first.wait_for()
+    mi = page.locator("main")
+    check("BULK", "IT line offers Reject and Complete execution only",
+          mi.get_by_role("button", name="Reject").count() == 1
+          and mi.get_by_role("button", name=re.compile("Complete execution")).count() == 1
+          and mi.get_by_role("button", name=re.compile("Send back|Correction")).count() == 0)
+    login(page, "ADM001", "P1")
+    page.goto(f"{BASE}/uam/requests")
+    page.wait_for_load_state("networkidle")
+    adm_txt = toast_text(page, rf"{re.escape(bulk_code)}\.2")
+    # ADM001 is an Admin (sees the whole plant), so only its own line is asserted here
+    check("BULK", "the other IT executor sees its own line (.2)", f"{bulk_code}.2" in adm_txt)
+
+
 def main():
     with sync_playwright() as p:
         browser = p.chromium.launch(channel="chrome", headless=True)
@@ -843,6 +1022,7 @@ def main():
         t_vault(page)
         t_ui_requirements(page)
         t_requests(page)
+        t_bulk(page)
         check("-", "no JavaScript errors in the browser", not errors, errors[:3])
         browser.close()
     failed = [r for r in results if not r[2]]

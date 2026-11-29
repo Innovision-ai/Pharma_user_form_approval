@@ -9,6 +9,7 @@ import { api } from "../../lib/api";
 import { roleLabel } from "../../lib/roles";
 import { navItemsFor } from "./Sidebar";
 import { ModuleSwitcher } from "./ModuleSwitcher";
+import { ModuleList } from "./ModuleList";
 import { moduleDef } from "../../lib/modules";
 import { ChangePasswordDialog } from "../ChangePasswordDialog";
 
@@ -27,6 +28,7 @@ const TITLES: Record<string, string> = {
 function pageTitle(path: string) {
   if (TITLES[path]) return TITLES[path];
   if (path.startsWith("/uam/requests/")) return "Request Details";
+  if (path.startsWith("/uam/bulk/")) return "Bulk Request Details";
   if (path.startsWith("/asset-requests/")) return "Asset Request Details";
   if (path.startsWith("/equipment/")) return "Equipment Details";
   if (path.startsWith("/requests/")) return "Request Details";
@@ -52,6 +54,10 @@ function SearchPalette({ open, onClose }: { open: boolean; onClose: () => void }
       api.listUAMRequests().then((rs) => rs.map((r) => ({
         key: `uam-${r.request_code}`, group: "Requests", label: r.request_code,
         sub: `${r.asset_code} · ${r.action} · ${r.employee_name}`, to: `/uam/requests/${r.request_code}`,
+      }))),
+      api.listUAMBulk().then((rs) => rs.map((b) => ({
+        key: `bulk-${b.bulk_code}`, group: "Requests", label: `${b.bulk_code} (bulk)`,
+        sub: `${b.line_count} equipment · ${b.employee_name}`, to: `/uam/bulk/${b.bulk_code}`,
       }))),
       api.listAssetRequests().then((rs) => rs.map((r) => ({
         key: `ast-${r.request_code}`, group: "Asset Requests", label: r.request_code,
@@ -206,6 +212,10 @@ export function Topbar({ onMenu }: { onMenu: () => void }) {
                 <p className="text-sm font-bold text-slate-900">{currentUser.name}</p>
                 <p className="text-xs text-slate-500">{currentUser.employee_id} · {currentUser.email}</p>
                 <p className="mt-1 text-xs text-slate-500">{roleLabel(currentUser.role)} · {currentUser.department} · Plant {plant}</p>
+              </div>
+              <div className="border-b border-slate-100 py-1" data-testid="profile-modules">
+                <p className="px-4 py-1.5 text-[10px] font-extrabold uppercase tracking-[0.16em] text-slate-400">Switch module</p>
+                <ModuleList testIdPrefix="profile-module" onDone={() => setMenuOpen(false)} />
               </div>
               <button role="menuitem" type="button" onClick={() => { setMenuOpen(false); navigate("/about"); }} className="flex w-full items-center gap-2 px-4 py-2.5 text-sm text-slate-700 hover:bg-slate-50"><Info size={15} /> About</button>
               <button role="menuitem" type="button" onClick={() => { setMenuOpen(false); setPwOpen(true); }} className="flex w-full items-center gap-2 px-4 py-2.5 text-sm text-slate-700 hover:bg-slate-50"><KeyRound size={15} /> Change password</button>

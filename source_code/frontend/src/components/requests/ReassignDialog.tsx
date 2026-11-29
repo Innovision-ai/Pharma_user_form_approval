@@ -6,25 +6,22 @@ import { Button } from "../ui/Button";
 import { Field, FieldLabel, Select } from "../ui/Input";
 import { CredentialsDialog } from "../ui/CredentialsDialog";
 
-export type ReassignStage = "reviewer" | "department_approver" | "qa_approver" | "it_executor";
+export type ReassignStage = "reviewer" | "qa_approver" | "it_executor";
 
 export const STAGE_LABELS: Record<ReassignStage, string> = {
   reviewer: "Reviewer",
-  department_approver: "Department approver",
   qa_approver: "QA approver",
   it_executor: "IT executor",
 };
 
 const FIELD: Record<ReassignStage, keyof UAMRequest> = {
   reviewer: "reviewer_id",
-  department_approver: "department_approver_id",
   qa_approver: "qa_approver_id",
   it_executor: "it_executor_id",
 };
 
 const LIST: Record<ReassignStage, keyof UAMSelectors> = {
   reviewer: "reviewers",
-  department_approver: "department_approvers",
   qa_approver: "qa_approvers",
   it_executor: "it_executors",
 };
@@ -34,7 +31,6 @@ export function reassignableStages(r: UAMRequest): ReassignStage[] {
   const s = r.status;
   const out: ReassignStage[] = [];
   if (s === "PENDING_REVIEW") out.push("reviewer");
-  if (r.template !== "MANUFACTURING" && (s === "PENDING_REVIEW" || s === "PENDING_DEPARTMENT_APPROVAL")) out.push("department_approver");
   if (["PENDING_REVIEW", "PENDING_DEPARTMENT_APPROVAL", "PENDING_QA_APPROVAL"].includes(s)) out.push("qa_approver");
   if (["PENDING_REVIEW", "PENDING_DEPARTMENT_APPROVAL", "PENDING_QA_APPROVAL", "PENDING_EXECUTION", "SUSPENDED"].includes(s)) out.push("it_executor");
   return out;

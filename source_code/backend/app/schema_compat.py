@@ -76,6 +76,8 @@ COLUMN_ADDITIONS: dict[str, list[tuple[str, str]]] = {
         ("access_expires_on", "access_expires_on DATE"),
         ("auto_deactivation_code", "auto_deactivation_code VARCHAR(20)"),
         ("temp_password_enc", "temp_password_enc TEXT"),
+        ("bulk_id", "bulk_id INTEGER"),
+        ("line_no", "line_no INTEGER"),
     ],
     "pm_history": [
         ("due_date", "due_date DATE"),

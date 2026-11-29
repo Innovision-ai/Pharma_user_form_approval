@@ -124,7 +124,7 @@ export function EquipmentDetailsPage() {
                 { header: "Department", render: (u) => u.department },
                 { header: "Access Granted By", render: (u) => u.access_granted_by },
                 { header: "Granted Date", render: (u) => formatDateTime(u.granted_date) },
-                { header: "Request", render: (u) => u.request_code.match(/^\d{2}-\d{6}$/) ? <Link className="font-semibold text-brand-600" to={`/uam/requests/${u.request_code}`}>{u.request_code}</Link> : u.request_code },
+                { header: "Request", render: (u) => u.request_code.match(/^\d{2}-\d{6}(\.\d+)?$/) ? <Link className="font-semibold text-brand-600" to={`/uam/requests/${u.request_code}`}>{u.request_code}</Link> : u.request_code },
                 { header: "Status", render: (u) => <Badge tone={u.status === "Active" ? "green" : "red"}>{u.status}</Badge> },
               ]}
             />

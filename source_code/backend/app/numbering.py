@@ -18,7 +18,8 @@ def next_year_code(db: Session, model, code_attr: str = "request_code", prefix: 
     max_seq = 0
     for code in existing:
         try:
-            max_seq = max(max_seq, int(code[len(stem):]))
+            # bulk lines are "<bulk code>.<n>": they use the bulk's sequence number
+            max_seq = max(max_seq, int(code[len(stem):].split(".")[0]))
         except ValueError:
             continue
     return f"{stem}{max_seq + 1:06d}"

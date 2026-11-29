@@ -19,6 +19,7 @@ import { NotificationsPage } from "./pages/NotificationsPage";
 import { UAMRequestsPage } from "./pages/UAMRequestsPage";
 import { CreateUAMRequestPage } from "./pages/CreateUAMRequestPage";
 import { UAMRequestDetailPage } from "./pages/UAMRequestDetailPage";
+import { UAMBulkDetailPage } from "./pages/UAMBulkDetailPage";
 import { AssetRequestsPage } from "./pages/AssetRequestsPage";
 import { CreateAssetRequestPage } from "./pages/CreateAssetRequestPage";
 import { AssetRequestDetailPage } from "./pages/AssetRequestDetailPage";
@@ -58,6 +59,7 @@ export function App() {
             <Route path="/uam/requests/new" element={<RequireRole roles={["EMPLOYEE", "ADMIN"]}><CreateUAMRequestPage /></RequireRole>} />
             <Route path="/uam/requests/for-others" element={<RequireRole roles={["EMPLOYEE", "ADMIN"]}><CreateUAMRequestPage key="for-others" forOthers /></RequireRole>} />
             <Route path="/uam/requests/:code" element={<UAMRequestDetailPage />} />
+            <Route path="/uam/bulk/:code" element={<UAMBulkDetailPage />} />
             <Route path="/uam/deactivate-all" element={<RequireRole roles={["EMPLOYEE", "ADMIN"]}><DeactivateAllAccessPage /></RequireRole>} />
             <Route path="/folder-requests" element={<FolderRequestsPage />} />
 

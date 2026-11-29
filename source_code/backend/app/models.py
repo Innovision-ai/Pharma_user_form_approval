@@ -174,6 +174,34 @@ class UAMRequest(Base):
     auto_deactivation_code: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
     # Temporary password set by IT: encrypted, shown once to the acknowledging initiator, then wiped
     temp_password_enc: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # Bulk request line: link to uam_bulk_requests.id and position (request_code = "<bulk_code>.<line_no>")
+    bulk_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, index=True)
+    line_no: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class UAMBulkRequest(Base):
+    """Header of a bulk request: several equipment lines (UAMRequest rows with bulk_id)
+    that share one reviewer / department approver / QA approver and are approved,
+    rejected or sent back as a single unit. After the last approval the lines are
+    handled one by one by their own IT executor."""
+    __tablename__ = "uam_bulk_requests"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    bulk_code: Mapped[str] = mapped_column(String(20), unique=True, index=True)
+    employee_id: Mapped[str] = mapped_column(String(20), index=True)
+    employee_name: Mapped[str] = mapped_column(String(120))
+    employee_email: Mapped[str] = mapped_column(String(160))
+    template: Mapped[str] = mapped_column(String(30))
+    plant: Mapped[str] = mapped_column(String(20), index=True)
+    reason: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(40), index=True)
+    reviewer_id: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    department_approver_id: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    qa_approver_id: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    rejection_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    auth_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 

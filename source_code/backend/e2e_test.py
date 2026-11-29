@@ -102,6 +102,8 @@ check(25, "cannot validate before asset request approved", r.status_code == 422,
 
 ac = create_req["request_code"]
 r1 = client.post(f"/api/asset-requests/{ac}/review-complete", json={}, headers=HOD)
+r = client.post(f"/api/asset-requests/{ac}/correction", json={"comment": "send back"}, headers=IT)
+check("IT1", "IT cannot send an asset request back for correction", r.status_code == 400, r.status_code)
 r2 = client.post(f"/api/asset-requests/{ac}/it-review-complete", json={}, headers=IT)
 r3 = client.post(f"/api/asset-requests/{ac}/qa-approve", json={}, headers=QA)
 check(45, "asset request reviewer -> IT -> QA approval", r3.status_code == 200 and r3.json()["status"] == "APPROVED",
@@ -267,6 +269,18 @@ r = client.post(f"/api/uam/requests/{mc}/approve", json=esign(), headers=HOD)
 check(79, "no further action once sent back", r.status_code in (400, 403), r.status_code)
 r = client.post(f"/api/uam/requests/{mc}/resubmit", json=esign(), headers=EMP)
 check(79, "initiator resubmits", r.json().get("status") == "PENDING_REVIEW", r.text[:200])
+
+# IT step: reject or execute only, no send-back
+client.post(f"/api/uam/requests/{mc}/approve", json=esign(), headers=HOD)
+r = client.post(f"/api/uam/requests/{mc}/approve", json=esign(), headers=QA)
+check("IT1", "request reaches the IT step", r.status_code == 200 and r.json()["status"] == "PENDING_EXECUTION", r.text[:200])
+r = client.post(f"/api/uam/requests/{mc}/correction", json=esign({"comment": "fix"}), headers=ADM)
+check("IT1", "IT cannot send back for correction", r.status_code == 400, r.status_code)
+r = client.post(f"/api/uam/requests/{mc}/reject", json=esign({"comment": "not valid"}), headers=HOD)
+check("IT1", "non-IT user cannot reject at the IT step", r.status_code in (400, 403), r.status_code)
+r = client.post(f"/api/uam/requests/{mc}/reject", json=esign({"comment": "cannot provision"}), headers=ADM)
+check("IT1", "IT rejects at the execution step",
+      r.status_code == 200 and r.json()["status"] == "REJECTED" and r.json().get("rejection_reason") == "cannot provision", r.text[:200])
 
 # folder / project template
 r = client.post("/api/uam/requests", json={"template": "FOLDER_PROJECT", "asset_type": "FOLDER", "asset_code": f"QC Share {TAG}",
@@ -435,6 +449,199 @@ check(100, "periodic review reminder raised 90 days before due",
       any(n["type"] == "PERIODIC_REVIEW_DUE" and code6 in n["subject"] for n in notes),
       [n["subject"] for n in notes if n["type"] == "PERIODIC_REVIEW_DUE"][:3])
 
+# ---------- Bulk requests: several equipment, one HOD / QA decision, one IT executor each ----------
+eqs = [client.post("/api/equipment", json={**eq_body, "name": f"E2E Bulk {i} {TAG}", "computer_system_id": None,
+                                           "validation_status": "under_validation"}, headers=ADM).json() for i in (1, 2, 3)]
+bc = [e["equipment_code"] for e in eqs]
+bulk_base = {"plant": "P1", "reason": "Bulk access for the new method",
+             "reviewer_id": "HOD001", "qa_approver_id": "QA001",
+             "training_completed": "NA", "training_remark": "No equipment-specific training"}
+line = lambda c, ex, **kw: {"template": "MANUFACTURING", "asset_code": c, "requested_role": "Analyst", "action": "CREATE", "it_executor_id": ex, **kw}  # noqa: E731
+BL = {"lines": [line(bc[0], "IT001"), line(bc[1], "ADM001")]}
+r = client.post("/api/uam/bulk", json={**bulk_base, **BL}, headers=EMP)
+check("BULK", "bulk submit without password refused", r.status_code == 401, r.status_code)
+r = client.post("/api/uam/bulk", json={**bulk_base, "lines": [line(bc[0], "IT001")], **esign()}, headers=EMP)
+check("BULK", "a bulk needs at least 2 lines", r.status_code == 422, r.status_code)
+r = client.post("/api/uam/bulk", json={**bulk_base, "lines": [line(bc[0], "IT001"), line(bc[0], "ADM001")], **esign()}, headers=EMP)
+check("BULK", "same equipment twice in a bulk refused", r.status_code == 400 and "twice" in r.text, r.text[:200])
+r = client.post("/api/uam/bulk", json={**bulk_base, "lines": [line(bc[0], "IT001"), line(bc[1], None)], **esign()}, headers=EMP)
+check("BULK", "every line needs its own IT executor", r.status_code == 400 and "IT executor" in r.text, r.text[:200])
+r = client.post("/api/uam/bulk", json={**bulk_base, "lines": [line(bc[0], "IT001"), line(bc[1], "HOD001")], **esign()}, headers=EMP)
+check("BULK", "IT executor must hold an IT / admin role", r.status_code == 400, r.text[:200])
+r = client.post("/api/uam/bulk", json={**bulk_base, "reviewer_id": "QA001", **BL, **esign()}, headers=EMP)
+check("BULK", "reviewer must be a HOD", r.status_code == 400, r.text[:200])
+r = client.post("/api/uam/bulk", json={**{k: v for k, v in bulk_base.items() if k != "qa_approver_id"}, **BL, **esign()}, headers=EMP)
+check("BULK", "QA approver is always required (flow is HOD -> QA -> IT)", r.status_code == 400 and "QA" in r.text, r.text[:200])
+r = client.post("/api/uam/bulk", json={**bulk_base, "reviewer_id": "EMP001", **BL, **esign()}, headers=HOD)
+check("BULK", "approver cannot raise bulk requests", r.status_code == 403, r.status_code)
+
+r = client.post("/api/uam/bulk", json={**bulk_base, **BL, **esign()}, headers=EMP)
+bulk = r.json()
+bk = bulk.get("bulk_code", "")
+check("BULK", "bulk created with a shared ID and lines <ID>.1, <ID>.2",
+      r.status_code == 201 and bulk["status"] == "PENDING_REVIEW" and
+      [l["request_code"] for l in bulk["lines"]] == [f"{bk}.1", f"{bk}.2"], r.text[:300])
+check("BULK", "each line keeps its own IT executor",
+      [l["it_executor_id"] for l in bulk["lines"]] == ["IT001", "ADM001"], bulk.get("lines"))
+r = client.post("/api/uam/bulk", json={**bulk_base, **BL, **esign()}, headers=EMP)
+check("BULK", "open request for the same equipment / action blocks a duplicate bulk", r.status_code == 400 and "open request" in r.text, r.text[:200])
+
+lst = client.get("/api/uam/requests", headers=HOD).json()
+check("BULK", "HOD list shows the bulk header, not its lines (requests list)",
+      not any(x["request_code"].startswith(bk) for x in lst), [x["request_code"] for x in lst][:5])
+bl = client.get("/api/uam/bulk", headers=HOD).json()
+check("BULK", "HOD sees ONE bulk item with both lines", [b["bulk_code"] for b in bl].count(bk) == 1 and
+      next(b for b in bl if b["bulk_code"] == bk)["line_count"] == 2, bl)
+check("BULK", "QA does not see the bulk before HOD approval", bk not in [b["bulk_code"] for b in client.get("/api/uam/bulk", headers=QA).json()])
+check("BULK", "IT does not see lines while the bulk is in approval", not any(
+    x["request_code"].startswith(bk) for x in client.get("/api/uam/requests", headers=IT).json()))
+dash = client.get("/api/dashboard/summary", headers=HOD).json()
+check("BULK", "dashboard counts the bulk once for the HOD",
+      [b["bulk_code"] for b in dash.get("pending_bulk_requests", [])].count(bk) == 1 and
+      not any(x["request_code"].startswith(bk) for x in dash.get("pending_review_requests", [])), dash.get("pending_bulk_requests"))
+
+r = client.post(f"/api/uam/requests/{bk}.1/approve", json=esign(), headers=HOD)
+check("BULK", "a single line cannot be approved on its own", r.status_code == 400 and "bulk" in r.text.lower(), r.text[:200])
+r = client.post(f"/api/uam/requests/{bk}.1/cancel", json={}, headers=EMP)
+check("BULK", "a single line cannot be cancelled during approval", r.status_code == 400, r.status_code)
+r = client.post(f"/api/uam/bulk/{bk}/approve", json=esign(), headers=QA)
+check("BULK", "QA cannot act before the HOD", r.status_code in (400, 403), r.status_code)
+r = client.post(f"/api/uam/bulk/{bk}/approve", json={"comment": "ok"}, headers=HOD)
+check("BULK", "bulk approval needs an e-signature", r.status_code == 401, r.status_code)
+r = client.post(f"/api/uam/bulk/{bk}/approve", json=esign(), headers=HOD)
+b = r.json()
+check("BULK", "HOD approves the whole bulk once -> QA", r.status_code == 200 and b["status"] == "PENDING_QA_APPROVAL" and
+      all(l["status"] == "PENDING_QA_APPROVAL" for l in b["lines"]), r.text[:300])
+r = client.post(f"/api/uam/bulk/{bk}/approve", json=esign(), headers=HOD)
+check("BULK", "HOD cannot approve again after handing over to QA", r.status_code in (400, 403), r.status_code)
+check("BULK", "QA now sees the bulk as one item", bk in [x["bulk_code"] for x in client.get("/api/uam/bulk", headers=QA).json()])
+
+# QA sends the whole bulk back -> initiator resubmits -> back to HOD
+r = client.post(f"/api/uam/bulk/{bk}/correction", json=esign(), headers=QA)
+check("BULK", "send-back needs a comment", r.status_code == 400, r.status_code)
+r = client.post(f"/api/uam/bulk/{bk}/correction", json=esign({"comment": "justify line 2"}), headers=QA)
+b = r.json()
+check("BULK", "QA sends the whole bulk back for correction", r.status_code == 200 and b["status"] == "CORRECTION_REQUIRED" and
+      all(l["status"] == "CORRECTION_REQUIRED" for l in b["lines"]), r.text[:300])
+r = client.post(f"/api/uam/bulk/{bk}/resubmit", json=esign(), headers=HOD)
+check("BULK", "only the initiator can resubmit", r.status_code in (400, 403), r.status_code)
+r = client.post(f"/api/uam/bulk/{bk}/resubmit", json=esign(), headers=EMP)
+check("BULK", "initiator resubmits the bulk -> back to HOD", r.status_code == 200 and r.json()["status"] == "PENDING_REVIEW", r.text[:200])
+client.post(f"/api/uam/bulk/{bk}/approve", json=esign(), headers=HOD)
+
+# QA approves -> lines split off, each to its own IT executor
+r = client.post(f"/api/uam/bulk/{bk}/approve", json=esign(), headers=QA)
+b = r.json()
+check("BULK", "QA approval releases the lines to IT", r.status_code == 200 and b["status"] == "IN_EXECUTION" and
+      all(l["status"] == "PENDING_EXECUTION" for l in b["lines"]), r.text[:300])
+it_codes = [x["request_code"] for x in client.get("/api/uam/requests", headers=IT).json()]
+adm_codes = [x["request_code"] for x in client.get("/api/uam/requests", headers=ADM).json()]
+check("BULK", "each IT executor sees only their own line (<ID>.n)",
+      f"{bk}.1" in it_codes and f"{bk}.2" not in it_codes and f"{bk}.2" in adm_codes, (it_codes[:5], adm_codes[:5]))
+check("BULK", "the initiator now sees the individual lines",
+      {f"{bk}.1", f"{bk}.2"} <= {x["request_code"] for x in client.get("/api/uam/requests", headers=EMP).json()})
+note = [n for n in client.get("/api/notifications", headers=IT).json() if n["request_code"] == f"{bk}.1"]
+check("BULK", "IT executor notified for their own line", bool(note), note)
+r = client.post(f"/api/uam/requests/{bk}.1/execute", json=esign({"user_login_id": "bulk.u1", "password": "Temp@1234"}), headers=ADM)
+check("BULK", "another IT user cannot execute someone else's line", r.status_code == 403, r.status_code)
+r = client.post(f"/api/uam/requests/{bk}.1/correction", json=esign({"comment": "back"}), headers=IT)
+check("BULK", "IT cannot send a line back", r.status_code == 400, r.status_code)
+r = client.post(f"/api/uam/requests/{bk}.1/execute", json=esign({"user_login_id": "bulk.u1", "password": "Temp@1234"}), headers=IT)
+check("BULK", "IT executes its own line independently", r.status_code == 200 and r.json()["status"] == "PENDING_INITIATOR_ACK", r.text[:200])
+check("BULK", "the other line is still waiting for its IT executor",
+      client.get(f"/api/uam/requests/{bk}.2", headers=ADM).json()["status"] == "PENDING_EXECUTION")
+check("BULK", "bulk stays in execution until every line is closed",
+      client.get(f"/api/uam/bulk/{bk}", headers=EMP).json()["status"] == "IN_EXECUTION")
+r = client.post(f"/api/uam/requests/{bk}.2/reject", json=esign({"comment": "cannot provision"}), headers=ADM)
+check("BULK", "IT rejects only its own line", r.status_code == 200 and r.json()["status"] == "REJECTED", r.text[:200])
+r = client.post(f"/api/uam/requests/{bk}.1/acknowledge", json={}, headers=EMP)
+check("BULK", "initiator acknowledges a line", r.status_code == 200 and r.json()["status"] == "COMPLETED", r.text[:200])
+check("BULK", "bulk completes once every line is closed",
+      client.get(f"/api/uam/bulk/{bk}", headers=EMP).json()["status"] == "COMPLETED")
+trail = client.get("/api/audit", params={"request_code": f"{bk}.1", "limit": 100}, headers=ADM).json()
+check("BULK", "each line has its own audit trail (submit, approvals, execution)",
+      {"UAM_REQUEST_SUBMITTED", "UAM_APPROVED", "UAM_EXECUTION_COMPLETE"} <= {a["action"] for a in trail}, [a["action"] for a in trail])
+
+# Different templates in one bulk: still HOD -> QA -> IT, no department stage
+sw = client.post("/api/equipment", json={**eq_body, "name": f"E2E Mixed SW {TAG}", "type": "Software", "computer_system_id": None,
+                                         "validation_status": "under_validation"}, headers=ADM).json()["equipment_code"]
+mfg4 = client.post("/api/equipment", json={**eq_body, "name": f"E2E Mixed MFG {TAG}", "computer_system_id": None,
+                                           "validation_status": "under_validation"}, headers=ADM).json()["equipment_code"]
+mixed = {"lines": [line(mfg4, "IT001"), line(sw, "ADM001", template="QC")]}
+r = client.post("/api/uam/bulk", json={**bulk_base, "department_approver_id": "HOD002", **mixed, **esign()}, headers=EMP)
+check("BULK", "bulk mixing Manufacturing and QC lines is accepted", r.status_code == 201, r.text[:300])
+mb = r.json()
+mk = mb.get("bulk_code", "")
+check("BULK", "mixed bulk is labelled MIXED, each line keeps its own template, no department approver",
+      mb.get("template") == "MIXED" and [l["template"] for l in mb["lines"]] == ["MANUFACTURING", "QC"]
+      and mb.get("department_approver_id") is None and all(l["department_approver_id"] is None for l in mb["lines"]), r.text[:300])
+r = client.post(f"/api/uam/bulk/{mk}/approve", json=esign(), headers=HOD)
+check("BULK", "mixed bulk: HOD approval goes straight to QA", r.status_code == 200 and r.json()["status"] == "PENDING_QA_APPROVAL", r.text[:200])
+r = client.post(f"/api/uam/bulk/{mk}/approve", json=esign(), headers=QA)
+check("BULK", "mixed bulk: QA approval releases every line to IT",
+      r.status_code == 200 and r.json()["status"] == "IN_EXECUTION" and all(l["status"] == "PENDING_EXECUTION" for l in r.json()["lines"]), r.text[:300])
+r = client.post("/api/uam/bulk", json={**bulk_base, "lines": [line(bc[1], "IT001", template="PAYROLL"), line(bc[2], "ADM001")], **esign()}, headers=EMP)
+check("BULK", "unknown template refused", r.status_code == 422, r.status_code)
+r = client.post("/api/uam/bulk", json={**bulk_base, "lines": [line(sw, "IT001"), line(bc[2], "ADM001")], **esign()}, headers=EMP)
+check("BULK", "software cannot be requested under the Manufacturing template", r.status_code == 400, r.text[:200])
+
+# QC / ERP user requests no longer have a department stage either
+sw2 = client.post("/api/equipment", json={**eq_body, "name": f"E2E QC SW {TAG}", "type": "Software", "computer_system_id": None,
+                                          "validation_status": "under_validation"}, headers=ADM).json()["equipment_code"]
+r = client.post("/api/uam/requests", json={**base, "template": "QC", "asset_type": "SOFTWARE", "asset_code": sw2, "action": "CREATE",
+                                           "department_approver_id": "HOD002", **esign()}, headers=EMP)
+qk = r.json().get("request_code", "")
+check("BULK", "QC request ignores a department approver and starts with the HOD",
+      r.status_code == 201 and r.json()["department_approver_id"] is None and r.json()["status"] == "PENDING_REVIEW", r.text[:200])
+r = client.post(f"/api/uam/requests/{qk}/approve", json=esign(), headers=HOD)
+check("BULK", "QC request goes HOD -> QA (not straight to IT)", r.json().get("status") == "PENDING_QA_APPROVAL", r.text[:200])
+r = client.post("/api/uam/requests", json={**base, "template": "QC", "asset_type": "SOFTWARE", "asset_code": sw2, "action": "MODIFY",
+                                           "qa_approver_id": None, **esign()}, headers=EMP)
+check("BULK", "QC request needs a QA approver too", r.status_code == 400 and "QA" in r.text, r.text[:200])
+client.post(f"/api/uam/requests/{qk}/cancel", json={}, headers=EMP)
+
+# Whole-bulk rejection at the HOD
+r = client.post("/api/uam/bulk", json={**bulk_base, "lines": [line(bc[0], "IT001"), line(bc[2], "ADM001")], **esign()}, headers=EMP)
+rk = r.json().get("bulk_code", "")
+r = client.post(f"/api/uam/bulk/{rk}/reject", json=esign({"comment": "not needed"}), headers=HOD)
+b = r.json()
+check("BULK", "HOD rejects the whole bulk at once", r.status_code == 200 and b["status"] == "REJECTED" and
+      all(l["status"] == "REJECTED" and l["rejection_reason"] == "not needed" for l in b["lines"]), r.text[:300])
+
+# Cancel a bulk that is still being approved
+r = client.post("/api/uam/bulk", json={**bulk_base, "lines": [line(bc[0], "IT001"), line(bc[2], "ADM001")], **esign()}, headers=EMP)
+ck = r.json().get("bulk_code", "")
+r = client.post(f"/api/uam/bulk/{ck}/cancel", json={}, headers=HOD)
+check("BULK", "only the initiator can cancel a bulk", r.status_code == 403, r.status_code)
+r = client.post(f"/api/uam/bulk/{ck}/cancel", json={"comment": "raised by mistake"}, headers=EMP)
+b = r.json()
+check("BULK", "initiator cancels the whole bulk", r.status_code == 200 and b["status"] == "CANCELLED" and
+      all(l["status"] == "CANCELLED" for l in b["lines"]), r.text[:300])
+
+# Proxy: initiator replaces the QA approver of the bulk
+r = client.post("/api/uam/bulk", json={**bulk_base, "lines": [line(bc[0], "IT001"), line(bc[2], "ADM001")], **esign()}, headers=EMP)
+pk = r.json().get("bulk_code", "")
+r = client.post(f"/api/uam/bulk/{pk}/reassign", json=esign({"stage": "qa_approver", "new_user_id": "QA002"}), headers=EMP)
+check("BULK", "QA approver from another plant cannot be assigned", r.status_code == 400, r.status_code)
+qa_new = f"QB{TAG}"
+r = client.post("/api/users", json={"employee_id": qa_new, "name": "Bulk QA", "email": "bqa@x.com", "department": "Quality",
+                                    "plant": "P1", "role": "QA", "password": "Strong@123"}, headers=ADM)
+check("BULK", "second QA approver created for the plant", r.status_code == 201, r.text[:200])
+r = client.post(f"/api/uam/bulk/{pk}/reassign", json=esign({"stage": "qa_approver", "new_user_id": qa_new}), headers=EMP)
+b = r.json()
+check("BULK", "initiator reassigns the QA approver for the whole bulk",
+      r.status_code == 200 and b["qa_approver_id"] == qa_new and all(l["qa_approver_id"] == qa_new for l in b["lines"]), r.text[:300])
+r = client.post(f"/api/uam/bulk/{pk}/reassign", json=esign({"stage": "it_executor", "new_user_id": "IT001"}), headers=EMP)
+check("BULK", "IT executors are not reassigned on the bulk", r.status_code == 400, r.status_code)
+client.post(f"/api/uam/bulk/{pk}/cancel", json={}, headers=EMP)
+
+# Numbering: a later single request never reuses a bulk's number, and lines are single-request-safe
+r = client.post("/api/uam/requests", json={**base, "asset_code": bc[2], "action": "CREATE", **esign()}, headers=EMP)
+sk = r.json().get("request_code", "")
+check("BULK", "single request after a bulk gets a fresh plain number",
+      r.status_code == 201 and "." not in sk and sk not in (bk, rk, ck, pk) and int(sk[3:]) > int(pk[3:]), (sk, bk, rk, ck, pk))
+client.post(f"/api/uam/requests/{sk}/cancel", json={}, headers=EMP)
+
 # ---------- Users (rows 28, 31, 38, 39) ----------
 r = client.post("/api/users", json={"employee_id": f"U{TAG}", "name": "Weak", "email": "w@x.com", "department": "QC",
                                     "plant": "P1", "role": "EMPLOYEE", "password": "short"}, headers=ADM)
@@ -516,6 +723,42 @@ r = client.post("/api/uam/requests", json={"template": "FOLDER_PROJECT", "asset_
                                            "form_data": {"folder_path": r"\\fs\nope"}, "training_completed": "NA",
                                            "training_remark": "n/a", **esign()}, headers=EMP_F)
 check("Q-04", "folder modify needs existing folder access", r.status_code == 400, r.text[:200])
+
+# Switch modules inside a session, without signing in again
+from jose import jwt as _jwt  # noqa: E402
+_claims = lambda h: _jwt.get_unverified_claims(h["Authorization"].split(" ", 1)[1])  # noqa: E731
+r = client.post("/api/auth/modules", json={"modules": ["user_requests", "master"]})
+check("SW", "switching modules needs a signed-in session", r.status_code == 401, r.status_code)
+r = client.post("/api/auth/modules", json={"modules": ["user_requests", "gxp_it"]}, headers=EMP_U)
+check("SW", "a module the role cannot open is refused", r.status_code == 403, r.status_code)
+r = client.post("/api/auth/modules", json={"modules": []}, headers=EMP_U)
+check("SW", "at least one module is required", r.status_code in (400, 422), r.status_code)
+r = client.post("/api/auth/modules", json={"modules": ["nonsense"]}, headers=EMP_U)
+check("SW", "an unknown module is refused", r.status_code == 403, r.status_code)
+r = client.post("/api/equipment", json={**eq_body, "name": f"E2E Sw {TAG}"}, headers=ADM_U)
+check("SW", "Master closed before switching (admin, user requests only)", r.status_code == 403, r.status_code)
+r = client.post("/api/auth/modules", json={"modules": ["user_requests", "master"]}, headers=ADM_U)
+ADM_SW = {"Authorization": "Bearer " + r.json().get("access_token", "")}
+check("SW", "admin opens Master Management from the open session", r.status_code == 200, r.text[:200])
+me = client.get("/api/users/me", headers=ADM_SW).json()
+check("SW", "/me lists the newly opened module", me.get("selected_modules") == ["user_requests", "master"], me.get("selected_modules"))
+r = client.post("/api/equipment", json={**eq_body, "name": f"E2E Sw2 {TAG}"}, headers=ADM_SW)
+check("SW", "Master route works right after switching", r.status_code == 201, r.status_code)
+check("SW", "plant is kept and the session expiry is not extended",
+      _claims(ADM_SW).get("plant") == "P1" and _claims(ADM_SW)["exp"] == _claims(ADM_U)["exp"] and _claims(ADM_SW)["sub"] == "ADM001",
+      (_claims(ADM_SW), _claims(ADM_U)))
+r = client.get("/api/vault", headers=ADM_SW)
+check("SW", "modules that were not opened stay closed", r.status_code == 403, r.status_code)
+r = client.post("/api/auth/modules", json={"modules": ["master", "user_requests"]}, headers=ADM_SW)
+check("SW", "module order is normalised", r.status_code == 200 and _claims({"Authorization": "Bearer " + r.json()["access_token"]})["modules"] == ["user_requests", "master"], r.text[:200])
+r = client.post("/api/auth/modules", json={"modules": ["folder_requests"]}, headers=EMP_U)
+EMP_FLD = {"Authorization": "Bearer " + r.json().get("access_token", "")}
+check("SW", "user can also move to a different single module", r.status_code == 200 and
+      client.get("/api/users/me", headers=EMP_FLD).json()["selected_modules"] == ["folder_requests"], r.text[:200])
+aud = client.get("/api/audit", params={"limit": 200}, headers=ADM).json()
+check("SW", "module change is audited",
+      any(a["action"] == "MODULES_CHANGED" and a["user_employee_id"] == "ADM001" and "master" in (a["new_value"] or "") for a in aud),
+      [a["action"] for a in aud][:5])
 
 # Q-04: action-dependent lists
 opt2 = next((o for o in client.get("/api/uam/requests/equipment-options", headers=EMP).json() if o["equipment_code"] == code2), {})

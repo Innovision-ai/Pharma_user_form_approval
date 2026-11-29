@@ -67,22 +67,27 @@ export function DashboardPage() {
           <Link to="/uam/requests" className="text-xs font-semibold text-brand-600 hover:text-brand-700">View all requests →</Link>
         </CardHeader>
         <div data-testid="pending-review-table">
-          {(summary.pending_review_requests ?? []).length === 0 ? (
+          {(summary.pending_review_requests ?? []).length === 0 && (summary.pending_bulk_requests ?? []).length === 0 ? (
             <EmptyState title="No requests are currently pending review." description="" />
           ) : (
             <DataTable
-              rows={summary.pending_review_requests}
+              rows={[
+                ...(summary.pending_bulk_requests ?? []).map((b) => ({ ...b.lines[0], request_code: b.bulk_code, bulkCount: b.line_count, status: b.status, pending_stage: b.pending_stage, pending_with: b.pending_with, created_at: b.created_at, employee_name: b.employee_name })),
+                ...summary.pending_review_requests.map((r) => ({ ...r, bulkCount: 0 })),
+              ]}
               rowKey={(r) => r.request_code}
               columns={[
-                { header: "Request No.", render: (r) => <Link to={`/uam/requests/${r.request_code}`} className="font-semibold text-brand-600 hover:text-brand-700">{r.request_code}</Link> },
+                { header: "Request No.", render: (r) => r.bulkCount
+                  ? <span className="whitespace-nowrap"><Link to={`/uam/bulk/${r.request_code}`} className="font-semibold text-brand-600 hover:text-brand-700">{r.request_code}</Link> <span className="ml-1 rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-bold uppercase text-blue-700">Bulk</span></span>
+                  : <Link to={`/uam/requests/${r.request_code}`} className="font-semibold text-brand-600 hover:text-brand-700">{r.request_code}</Link> },
                 { header: "Requester / Beneficiary", render: (r) => (
                   <span className="font-medium text-slate-800">
                     {r.employee_name}
                     {r.for_others && r.beneficiary_name && <span className="block text-xs font-normal text-slate-500">for {r.beneficiary_name}</span>}
                   </span>
                 ) },
-                { header: "Asset / Folder", render: (r) => <span>{r.asset_code}{typeof r.form_data?.asset_name === "string" ? ` · ${r.form_data.asset_name}` : ""}</span> },
-                { header: "Action", render: (r) => r.action.replace(/_/g, " ") },
+                { header: "Asset / Folder", render: (r) => r.bulkCount ? <span>{r.bulkCount} equipment</span> : <span>{r.asset_code}{typeof r.form_data?.asset_name === "string" ? ` · ${r.form_data.asset_name}` : ""}</span> },
+                { header: "Action", render: (r) => r.bulkCount ? "Various" : r.action.replace(/_/g, " ") },
                 { header: "Current Pending Stage", render: (r) => (
                   <span>
                     <span className="font-semibold text-amber-700">{r.pending_stage ?? r.status}</span>

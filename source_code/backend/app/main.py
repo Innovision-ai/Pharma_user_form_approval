@@ -10,7 +10,7 @@ from app.models import Equipment
 from app.schema_compat import ensure_compatible_schema
 from app.routers import admin, approvers, audit, dashboard, equipment, notifications, requests, users, auth, uam_requests, reports
 from app.routers import asset_requests, periodic_review, backup_schedule, preventive_maintenance, password_vault, meta
-from app.routers import attachments, jobs
+from app.routers import attachments, jobs, uam_bulk
 from app import seed
 
 app = FastAPI(
@@ -59,6 +59,7 @@ app.include_router(notifications.router)
 app.include_router(admin.router)
 app.include_router(dashboard.router)
 app.include_router(uam_requests.router)
+app.include_router(uam_bulk.router)
 app.include_router(asset_requests.router)
 app.include_router(periodic_review.router)
 app.include_router(backup_schedule.router)

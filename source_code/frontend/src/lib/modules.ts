@@ -96,6 +96,7 @@ export function moduleHome(code: ModuleCode, role: Role): string {
 const ROUTE_MODULES: Array<[string, ModuleCode[]]> = [
   ["/uam/deactivate-all", ["user_requests"]],
   ["/uam/requests", ["user_requests", "folder_requests"]],
+  ["/uam/bulk", ["user_requests"]],
   ["/folder-requests", ["folder_requests"]],
   ["/equipment", ["master", "reports"]],
   ["/asset-requests", ["master"]],

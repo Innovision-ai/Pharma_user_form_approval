@@ -215,13 +215,13 @@ export function AssetRequestDetailPage() {
           <CardHeader><CardTitle>Workflow action</CardTitle></CardHeader>
           <CardBody className="space-y-4">
             <Field>
-              <FieldLabel>Comment (required to send back)</FieldLabel>
+              <FieldLabel>Comment{s !== "UNDER_IT_REVIEW" ? " (required to send back)" : ""}</FieldLabel>
               <Textarea rows={3} value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Add a comment or correction note..." />
             </Field>
             <div className="flex flex-wrap justify-end gap-2">
               {isStageActor && (
                 <>
-                  <Button variant="secondary" onClick={() => open("correction")}>Send back for correction</Button>
+                  {s !== "UNDER_IT_REVIEW" && <Button variant="secondary" onClick={() => open("correction")}>Send back for correction</Button>}
                   <Button variant="danger" onClick={() => open("reject")}>Reject</Button>
                   {s === "CREATED" &&<Button onClick={() => open("review")}>Complete review</Button>}
                   {s === "UNDER_IT_REVIEW" && <Button onClick={() => open("it")}>Complete IT review</Button>}

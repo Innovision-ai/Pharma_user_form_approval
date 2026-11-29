@@ -3,7 +3,7 @@ from datetime import date, datetime, timedelta
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import func
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.timeutil import local_today
@@ -14,14 +14,14 @@ from app.constants import (
     UAM_STATUS_CANCELLED, UAM_STATUS_COMPLETED, UAM_STATUS_CORRECTION,
     UAM_STATUS_PENDING_ACK, UAM_STATUS_PENDING_DEPARTMENT,
     UAM_STATUS_PENDING_EXECUTION, UAM_STATUS_PENDING_QA,
-    UAM_STATUS_PENDING_REVIEW, UAM_STATUS_REJECTED, UAM_STATUS_SUSPENDED,
+    UAM_STATUS_IN_EXECUTION, UAM_STATUS_PENDING_REVIEW, UAM_STATUS_REJECTED, UAM_STATUS_SUSPENDED,
     MODULE_FOLDER_REQUESTS, MODULE_LABELS, MODULE_USER_REQUESTS,
 )
 from app.database import get_db
 from app.deps import (
     get_current_plant, get_current_user, get_session_modules, module_selected, verify_current_password,
 )
-from app.models import Attachment, AuditLog, Equipment, Notification, UAMRequest, User
+from app.models import Attachment, AuditLog, Equipment, Notification, UAMBulkRequest, UAMRequest, User
 from app.numbering import next_year_code
 from app.schemas import (
     BulkDeactivateRequest, SelfDeactivateRequest, UAMAckOut, UAMAction, UAMReassign,
@@ -97,6 +97,7 @@ def _out(req: UAMRequest) -> UAMRequestOut:
     data.pop("temp_password_enc", None)  # never leaves the server except at acknowledgement
     data["form_data"] = json.loads(req.form_data or "{}")
     data["has_temp_password"] = bool(req.temp_password_enc)
+    data["bulk_code"] = req.request_code.rsplit(".", 1)[0] if req.bulk_id else None
     data["pending_stage"] = STAGE_LABELS.get(req.status)
     data["pending_with"] = _stage_actor(req) if req.status in STAGE_LABELS else None
     return UAMRequestOut.model_validate(data)
@@ -114,6 +115,46 @@ def _can_see(user: User, req: UAMRequest) -> bool:
     return user.role == ROLE_ADMIN or req.employee_id == user.employee_id or user.employee_id in {
         req.reviewer_id, req.department_approver_id, req.qa_approver_id, req.it_executor_id,
     }
+
+
+def visible_line_clause():
+    """Lines of a bulk are listed on their own only once the bulk has been approved
+    (IN_EXECUTION / COMPLETED). Before that, and if the whole bulk was rejected or
+    cancelled, the bulk header stands for them."""
+    return or_(
+        UAMRequest.bulk_id.is_(None),
+        UAMRequest.bulk_id.in_(select(UAMBulkRequest.id).where(
+            UAMBulkRequest.status.in_([UAM_STATUS_IN_EXECUTION, UAM_STATUS_COMPLETED]))),
+    )
+
+
+def _guard_not_in_bulk_approval(req: UAMRequest) -> None:
+    """While a bulk is being approved it moves as one unit: no action on a single line."""
+    if req.bulk_id and req.status in APPROVAL_STAGES + (UAM_STATUS_CORRECTION,):
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            f"This request is part of bulk request {req.request_code.rsplit('.', 1)[0]}. "
+            f"Act on the bulk request instead.")
+
+
+def _rollup_bulk(db: Session, req: UAMRequest) -> None:
+    """When every line of an approved bulk is closed, the bulk is complete."""
+    if not req.bulk_id:
+        return
+    bulk = db.query(UAMBulkRequest).filter(UAMBulkRequest.id == req.bulk_id).first()
+    if not bulk or bulk.status != UAM_STATUS_IN_EXECUTION:
+        return
+    lines = db.query(UAMRequest).filter(UAMRequest.bulk_id == bulk.id).all()
+    if all(l.status in (UAM_STATUS_COMPLETED, UAM_STATUS_REJECTED, UAM_STATUS_CANCELLED) for l in lines):
+        old = bulk.status
+        bulk.status = UAM_STATUS_COMPLETED
+        db.add(AuditLog(
+            request_code=bulk.bulk_code, user_employee_id="SYSTEM", user_name="System",
+            action="UAM_BULK_CLOSED",
+            description=f"All {len(lines)} requests of bulk {bulk.bulk_code} are closed",
+            entity=f"Bulk request {bulk.bulk_code}", field_name="Status", old_value=old,
+            new_value=UAM_STATUS_COMPLETED, plant=bulk.plant,
+        ))
 
 
 def _holder(req: UAMRequest) -> str:
@@ -136,6 +177,7 @@ def _stage_actor(req: UAMRequest) -> Optional[str]:
 
 def _require_assignee(req: UAMRequest, user: User, stages: tuple) -> None:
     """Only the current stage's assignee may act; earlier approvers are locked out."""
+    _guard_not_in_bulk_approval(req)
     if req.status not in stages:
         raise HTTPException(status.HTTP_400_BAD_REQUEST,
                             f"This action is not allowed while the request is {req.status}")
@@ -158,11 +200,12 @@ def _esign(user: User, password: Optional[str], reason: Optional[str]) -> str:
     return reason
 
 
-def _after_review(req: UAMRequest) -> str:
-    if req.template == "MANUFACTURING":
+def _after_review(req) -> str:
+    """User requests always go HOD -> QA -> IT: there is no department stage any more.
+    (A bulk header may carry the template "MIXED".) Folder / project requests keep an
+    optional QA step."""
+    if req.template != "FOLDER_PROJECT":
         return UAM_STATUS_PENDING_QA
-    if req.department_approver_id:
-        return UAM_STATUS_PENDING_DEPARTMENT
     if req.qa_approver_id:
         return UAM_STATUS_PENDING_QA
     return UAM_STATUS_PENDING_EXECUTION
@@ -371,6 +414,7 @@ def list_requests(
         q = q.filter(UAMRequest.template == "FOLDER_PROJECT")
     elif not show_folder:
         q = q.filter(UAMRequest.template != "FOLDER_PROJECT")
+    q = q.filter(visible_line_clause())
     if pending_only:
         q = q.filter(UAMRequest.status.in_(APPROVAL_STAGES))
     if current_user.role != ROLE_ADMIN:
@@ -401,29 +445,13 @@ def _validate_training(db: Session, payload: UAMRequestCreate) -> None:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "Training attachment not found")
 
 
-@router.post("", response_model=UAMRequestOut, status_code=status.HTTP_201_CREATED)
-def create_request(
-    payload: UAMRequestCreate,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-    token_plant: Optional[str] = Depends(get_current_plant),
-    modules: Optional[list[str]] = Depends(get_session_modules),
-):
-    _require_request_module(modules, payload.template)
-    if current_user.role not in (ROLE_EMPLOYEE, ROLE_ADMIN):
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only an initiator can create a request")
-    plant = _effective_plant(current_user, token_plant)
-    if payload.plant != plant:
-        raise HTTPException(status.HTTP_403_FORBIDDEN, f"You are logged in to plant {plant}")
-    if payload.asset_type not in TEMPLATE_ASSET_TYPES[payload.template]:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST,
-                            f"{payload.template} requests must target {', '.join(TEMPLATE_ASSET_TYPES[payload.template]).lower()}")
-    if not payload.reviewer_id:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Select a reviewer")
-    if payload.template == "MANUFACTURING" and not payload.qa_approver_id:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "A QA approver is required for Manufacturing requests")
-    _validate_training(db, payload)
+def _validate_line(db: Session, current_user: User, plant: str, asset_type: str, line) -> tuple[dict, str, Optional[int], dict]:
+    """Validate one equipment line (shared by single and bulk requests).
 
+    `line` only needs: asset_code, requested_role, action, form_data, for_others,
+    beneficiary_*, temporary_login, temporary_days. Returns
+    (beneficiary fields, holder employee id, temporary days, form_data to store)."""
+    payload = line
     # Whose account: the initiator, or another person (request for others)
     beneficiary = {}
     if payload.for_others:
@@ -453,7 +481,7 @@ def create_request(
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "Temporary login lasts 10 or 15 days")
 
     form_data = dict(payload.form_data or {})
-    if payload.asset_type == "FOLDER":
+    if asset_type == "FOLDER":
         if payload.requested_role not in UAM_FOLDER_PERMISSIONS:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Permission must be one of {', '.join(UAM_FOLDER_PERMISSIONS)}")
         if not str(form_data.get("folder_path") or "").strip():
@@ -487,6 +515,34 @@ def create_request(
             "ip_address": asset.ip_address,
         })
 
+    return beneficiary, holder, temporary_days, form_data
+
+
+@router.post("", response_model=UAMRequestOut, status_code=status.HTTP_201_CREATED)
+def create_request(
+    payload: UAMRequestCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    token_plant: Optional[str] = Depends(get_current_plant),
+    modules: Optional[list[str]] = Depends(get_session_modules),
+):
+    _require_request_module(modules, payload.template)
+    if current_user.role not in (ROLE_EMPLOYEE, ROLE_ADMIN):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only an initiator can create a request")
+    plant = _effective_plant(current_user, token_plant)
+    if payload.plant != plant:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, f"You are logged in to plant {plant}")
+    if payload.asset_type not in TEMPLATE_ASSET_TYPES[payload.template]:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST,
+                            f"{payload.template} requests must target {', '.join(TEMPLATE_ASSET_TYPES[payload.template]).lower()}")
+    if not payload.reviewer_id:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Select a reviewer")
+    if payload.template != "FOLDER_PROJECT" and not payload.qa_approver_id:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "A QA approver is required for user requests")
+    _validate_training(db, payload)
+
+    beneficiary, holder, temporary_days, form_data = _validate_line(db, current_user, plant, payload.asset_type, payload)
+
     reason = _esign(current_user, payload.auth_password, payload.auth_reason)
     req = UAMRequest(
         request_code=next_year_code(db, UAMRequest), employee_id=current_user.employee_id,
@@ -494,7 +550,7 @@ def create_request(
         template=payload.template, asset_type=payload.asset_type, asset_code=payload.asset_code,
         requested_role=payload.requested_role, action=payload.action, plant=plant,
         reason=payload.reason, form_data=json.dumps(form_data),
-        reviewer_id=payload.reviewer_id, department_approver_id=payload.department_approver_id or None,
+        reviewer_id=payload.reviewer_id, department_approver_id=None,
         qa_approver_id=payload.qa_approver_id or None, it_executor_id=payload.it_executor_id or None,
         status=UAM_STATUS_PENDING_REVIEW, auth_reason=reason,
         for_others=payload.for_others, **beneficiary,
@@ -610,6 +666,7 @@ def reassign(code: str, payload: UAMReassign, db: Session = Depends(get_db), cur
     """Proxy user: the initiator replaces an assignee (absent or otherwise) for a
     stage that has not been completed yet. Recorded in the audit trail."""
     req = _get(db, code, modules)
+    _guard_not_in_bulk_approval(req)
     if req.employee_id != current_user.employee_id and current_user.role != ROLE_ADMIN:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Only the initiator can change the assigned users")
     field, open_stages, roles = STAGE_FIELDS[payload.stage]
@@ -643,8 +700,8 @@ def approve(code: str, payload: UAMAction, db: Session = Depends(get_db), curren
     reason = _esign(current_user, payload.auth_password, payload.auth_reason)
     if req.status == UAM_STATUS_PENDING_REVIEW:
         new_status = _after_review(req)
-    else:  # department or QA approval
-        if req.status == UAM_STATUS_PENDING_DEPARTMENT and req.template == "MANUFACTURING":
+    else:  # QA approval (or a department step still open from before that stage was removed)
+        if req.status == UAM_STATUS_PENDING_DEPARTMENT and req.qa_approver_id:
             new_status = UAM_STATUS_PENDING_QA
         else:
             new_status = UAM_STATUS_PENDING_EXECUTION
@@ -657,7 +714,8 @@ def approve(code: str, payload: UAMAction, db: Session = Depends(get_db), curren
 def correction(code: str, payload: UAMAction, db: Session = Depends(get_db), current_user: User = Depends(get_current_user),
         modules: Optional[list[str]] = Depends(get_session_modules)):
     req = _get(db, code, modules)
-    _require_assignee(req, current_user, APPROVAL_STAGES + EXECUTION_STAGES)
+    # IT (execution stages) cannot send back: it can only reject or execute.
+    _require_assignee(req, current_user, APPROVAL_STAGES)
     if not (payload.comment or "").strip():
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "A correction comment is required")
     reason = _esign(current_user, payload.auth_password, payload.auth_reason)
@@ -671,10 +729,11 @@ def correction(code: str, payload: UAMAction, db: Session = Depends(get_db), cur
 def reject(code: str, payload: UAMAction, db: Session = Depends(get_db), current_user: User = Depends(get_current_user),
         modules: Optional[list[str]] = Depends(get_session_modules)):
     req = _get(db, code, modules)
-    _require_assignee(req, current_user, APPROVAL_STAGES)
+    _require_assignee(req, current_user, APPROVAL_STAGES + EXECUTION_STAGES)
     reason = _esign(current_user, payload.auth_password, payload.auth_reason)
     req.rejection_reason = payload.comment or reason
     _transition(db, req, current_user, UAM_STATUS_REJECTED, "UAM_REJECTED", reason, payload.comment)
+    _rollup_bulk(db, req)
     db.commit(); db.refresh(req)
     return _out(req)
 
@@ -760,6 +819,7 @@ def acknowledge(code: str, payload: UAMAction, db: Session = Depends(get_db), cu
     if req.access_expires_on:
         text += f"; temporary login until {req.access_expires_on:%d/%m/%Y}"
     _audit(db, req, current_user, "UAM_ACKNOWLEDGED", text, field="Status", old=old, new=UAM_STATUS_COMPLETED)
+    _rollup_bulk(db, req)
     db.commit(); db.refresh(req)
     out = _out(req).model_dump()
     return UAMAckOut(**out, temporary_password=temp_password)
@@ -769,6 +829,7 @@ def acknowledge(code: str, payload: UAMAction, db: Session = Depends(get_db), cu
 def cancel(code: str, payload: UAMAction, db: Session = Depends(get_db), current_user: User = Depends(get_current_user),
         modules: Optional[list[str]] = Depends(get_session_modules)):
     req = _get(db, code, modules)
+    _guard_not_in_bulk_approval(req)
     if req.employee_id != current_user.employee_id and current_user.role != ROLE_ADMIN:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Only the initiator can cancel this request")
     if req.status in (UAM_STATUS_COMPLETED, UAM_STATUS_REJECTED, UAM_STATUS_CANCELLED):
@@ -778,6 +839,7 @@ def cancel(code: str, payload: UAMAction, db: Session = Depends(get_db), current
     req.temp_password_enc = None
     _audit(db, req, current_user, "UAM_CANCELLED", payload.comment or "Request cancelled",
            field="Status", old=old, new=UAM_STATUS_CANCELLED)
+    _rollup_bulk(db, req)
     db.commit(); db.refresh(req)
     return _out(req)
 

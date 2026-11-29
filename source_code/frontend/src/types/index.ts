@@ -176,12 +176,13 @@ export interface DashboardSummary {
   equipment_accessed: number;
   /** D-03: requests still pending, role-scoped (Admin: plant; others: waiting on me / raised by me) */
   pending_review_requests: UAMRequest[];
+  pending_bulk_requests?: UAMBulkRequest[];
 }
 
-export type UAMTemplate = "MANUFACTURING" | "QC" | "ERP" | "FOLDER_PROJECT";
+export type UAMTemplate = "MANUFACTURING" | "QC" | "ERP" | "FOLDER_PROJECT" | "MIXED";
 export type UAMAssetType = "EQUIPMENT" | "SOFTWARE" | "FOLDER";
 export type UAMAction = "CREATE" | "MODIFY" | "DEACTIVATE" | "ACTIVATE" | "UNLOCK" | "CHANGE_PASSWORD";
-export type UAMStatus = "PENDING_REVIEW" | "PENDING_DEPARTMENT_APPROVAL" | "PENDING_QA_APPROVAL" | "PENDING_EXECUTION" | "PENDING_INITIATOR_ACK" | "CORRECTION_REQUIRED" | "SUSPENDED" | "CANCELLED" | "COMPLETED" | "REJECTED";
+export type UAMStatus = "PENDING_REVIEW" | "PENDING_DEPARTMENT_APPROVAL" | "PENDING_QA_APPROVAL" | "PENDING_EXECUTION" | "PENDING_INITIATOR_ACK" | "CORRECTION_REQUIRED" | "SUSPENDED" | "CANCELLED" | "COMPLETED" | "REJECTED" | "IN_EXECUTION";
 
 export interface UAMRequest {
   request_code: string;
@@ -220,6 +221,36 @@ export interface UAMRequest {
   /** Stage the request waits on ("Reviewer", "QA approver", "IT executor", ...) and that person's employee ID */
   pending_stage?: string | null;
   pending_with?: string | null;
+  /** Bulk request line: shared bulk ID (request_code is "<bulk_code>.<line_no>") */
+  bulk_id?: number | null;
+  bulk_code?: string | null;
+  line_no?: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Several equipment requests raised together: one reviewer / QA decision for all lines. */
+export interface UAMBulkRequest {
+  bulk_code: string;
+  employee_id: string;
+  employee_name: string;
+  employee_email: string;
+  template: UAMTemplate;
+  plant: string;
+  reason: string;
+  status: UAMStatus;
+  reviewer_id: string | null;
+  department_approver_id: string | null;
+  qa_approver_id: string | null;
+  rejection_reason: string | null;
+  auth_reason?: string | null;
+  training_completed?: "YES" | "NA" | null;
+  training_remark?: string | null;
+  training_attachment_id?: number | null;
+  pending_stage?: string | null;
+  pending_with?: string | null;
+  line_count: number;
+  lines: UAMRequest[];
   created_at: string;
   updated_at: string;
 }

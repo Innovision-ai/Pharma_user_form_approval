@@ -134,6 +134,9 @@ export const api = {
   toggleUserStatus: (employee_id: string) =>
     request<{ employee_id: string; active: boolean }>(`/api/users/${employee_id}/status`, { method: "PATCH" }),
   whoAmI: () => request<User>("/api/users/me"),
+  /** Open other modules in the current session (no new sign-in); returns a token with the same expiry. */
+  setSessionModules: (modules: string[]) =>
+    request<{ access_token: string; token_type: string }>("/api/auth/modules", { method: "POST", body: JSON.stringify({ modules }) }),
 
   // Equipment
   listEquipment: (params?: { activeOnly?: boolean; plant?: string; type?: string; system_type?: string; validation_status?: string }) => {
@@ -235,6 +238,30 @@ export const api = {
     // Temporary login (auto deactivation after 10 / 15 days)
     temporary_login?: boolean; temporary_days?: number;
   }) => request<import("../types").UAMRequest>("/api/uam/requests", { method: "POST", body: JSON.stringify(payload) }),
+  // Bulk requests: several equipment, one reviewer / QA decision for all, one IT executor per line
+  createUAMBulk: (payload: {
+    plant: string; reason: string;
+    reviewer_id?: string; qa_approver_id?: string;
+    training_completed: "YES" | "NA"; training_remark?: string; training_attachment_id?: number;
+    auth_password: string; auth_reason: string;
+    lines: Array<{
+      template: string; asset_code: string; requested_role: string; action: string; it_executor_id: string;
+      form_data?: Record<string, unknown>;
+      for_others?: boolean; beneficiary_employee_id?: string; beneficiary_name?: string;
+      beneficiary_email?: string; beneficiary_department?: string;
+      temporary_login?: boolean; temporary_days?: number;
+    }>;
+  }) => request<import("../types").UAMBulkRequest>("/api/uam/bulk", { method: "POST", body: JSON.stringify(payload) }),
+  listUAMBulk: (params?: { status?: string }) =>
+    request<import("../types").UAMBulkRequest[]>(`/api/uam/bulk${params?.status ? `?status=${encodeURIComponent(params.status)}` : ""}`),
+  getUAMBulk: (code: string) => request<import("../types").UAMBulkRequest>(`/api/uam/bulk/${encodeURIComponent(code)}`),
+  approveUAMBulk: (code: string, sig: ESign, comment?: string) => request<import("../types").UAMBulkRequest>(`/api/uam/bulk/${encodeURIComponent(code)}/approve`, { method: "POST", body: JSON.stringify({ comment, ...sig }) }),
+  correctUAMBulk: (code: string, sig: ESign, comment: string) => request<import("../types").UAMBulkRequest>(`/api/uam/bulk/${encodeURIComponent(code)}/correction`, { method: "POST", body: JSON.stringify({ comment, ...sig }) }),
+  rejectUAMBulk: (code: string, sig: ESign, comment?: string) => request<import("../types").UAMBulkRequest>(`/api/uam/bulk/${encodeURIComponent(code)}/reject`, { method: "POST", body: JSON.stringify({ comment, ...sig }) }),
+  resubmitUAMBulk: (code: string, sig: ESign, comment?: string) => request<import("../types").UAMBulkRequest>(`/api/uam/bulk/${encodeURIComponent(code)}/resubmit`, { method: "POST", body: JSON.stringify({ comment, ...sig }) }),
+  cancelUAMBulk: (code: string, comment?: string) => request<import("../types").UAMBulkRequest>(`/api/uam/bulk/${encodeURIComponent(code)}/cancel`, { method: "POST", body: JSON.stringify({ comment }) }),
+  reassignUAMBulk: (code: string, stage: "reviewer" | "qa_approver", new_user_id: string, sig: ESign) =>
+    request<import("../types").UAMBulkRequest>(`/api/uam/bulk/${encodeURIComponent(code)}/reassign`, { method: "POST", body: JSON.stringify({ stage, new_user_id, ...sig }) }),
   /** Proxy user: initiator replaces an assignee (audited, e-signed). */
   reassignUAMRequest: (code: string, stage: "reviewer" | "department_approver" | "qa_approver" | "it_executor", new_user_id: string, sig: ESign) =>
     request<import("../types").UAMRequest>(`/api/uam/requests/${code}/reassign`, { method: "POST", body: JSON.stringify({ stage, new_user_id, ...sig }) }),

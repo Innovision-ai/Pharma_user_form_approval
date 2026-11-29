@@ -351,9 +351,9 @@ def correction(
     db: Session = Depends(get_db), current_user: User = Depends(get_current_user),
 ):
     req = _get(db, code)
-    if req.status not in (ASSET_STATUS_CREATED, ASSET_STATUS_UNDER_REVIEW,
-                          ASSET_STATUS_UNDER_IT_REVIEW, ASSET_STATUS_UNDER_APPROVAL):
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Correction can only be requested on an open stage")
+    # IT review cannot send back: it can only reject or complete the review.
+    if req.status not in (ASSET_STATUS_CREATED, ASSET_STATUS_UNDER_REVIEW, ASSET_STATUS_UNDER_APPROVAL):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Correction cannot be requested at this stage")
     _require_stage_actor(req, current_user)
     if not payload.comment:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Correction comment required")

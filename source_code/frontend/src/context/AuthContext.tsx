@@ -17,6 +17,10 @@ interface AuthContextValue {
   /** Module whose menu is shown; switching does not log out */
   activeModule: ModuleCode | null;
   setActiveModule: (module: ModuleCode) => void;
+  /** Every module the user's role may open (the switcher offers all of them) */
+  allowedModules: ModuleCode[];
+  /** Open a module that was not ticked at sign-in (no new login) and, unless `activate` is false, make it the active one */
+  openModule: (module: ModuleCode, opts?: { activate?: boolean }) => Promise<void>;
   login: (username: string, password: string, plant: string, modules: ModuleCode[]) => Promise<void>;
   logout: () => void;
   refreshUser: () => Promise<void>;
@@ -71,6 +75,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const refreshUser = async () => setCurrentUser(await api.whoAmI());
 
+  const allowedModules = (currentUser?.allowed_modules ?? currentUser?.selected_modules ?? []) as ModuleCode[];
+  const openModule = useCallback(async (module: ModuleCode, opts?: { activate?: boolean }) => {
+    const open = currentUser?.selected_modules ?? [];
+    if (!open.includes(module)) {
+      // The server only serves the modules in the session token: ask it for a token that includes this one
+      const { access_token } = await api.setSessionModules([...open, module]);
+      setToken(access_token);
+      setCurrentUser(await api.whoAmI());
+    }
+    if (opts?.activate !== false) setActiveModule(module);
+  }, [currentUser, setActiveModule]);
+
   // Auto log off on inactivity (password policy)
   useEffect(() => {
     if (!currentUser) return;
@@ -98,7 +114,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   return (
     <AuthContext.Provider
-      value={{ currentUser, plant, loading, selectedModules, activeModule: effectiveModule, setActiveModule, login, logout, refreshUser }}
+      value={{ currentUser, plant, loading, selectedModules, activeModule: effectiveModule, setActiveModule, allowedModules, openModule, login, logout, refreshUser }}
     >
       {children}
     </AuthContext.Provider>

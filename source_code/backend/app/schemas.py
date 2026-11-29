@@ -389,6 +389,10 @@ class UAMRequestOut(BaseModel):
     auto_deactivation_code: Optional[str] = None
     # True while a temporary password is waiting to be shown at acknowledgement (never the value)
     has_temp_password: bool = False
+    # Bulk request line: bulk_code is the shared ID the approvers see; request_code is "<bulk_code>.<line_no>"
+    bulk_id: Optional[int] = None
+    bulk_code: Optional[str] = None
+    line_no: Optional[int] = None
     # Who / which stage the request currently waits on
     pending_stage: Optional[str] = None
     pending_with: Optional[str] = None
@@ -404,6 +408,65 @@ class UAMRequestOut(BaseModel):
 class UAMAckOut(UAMRequestOut):
     """Acknowledgement response: the temporary password is shown once, to the initiator."""
     temporary_password: Optional[str] = None
+
+
+# ---------- UAM bulk requests ----------
+
+class UAMBulkLineIn(BaseModel):
+    """One equipment line of a bulk request (everything that differs per equipment)."""
+    template: str = Field(pattern="^(MANUFACTURING|QC|ERP)$")
+    asset_code: str = Field(min_length=1, max_length=40)
+    requested_role: str
+    action: str = Field(pattern="^(CREATE|MODIFY|DEACTIVATE|ACTIVATE|UNLOCK|CHANGE_PASSWORD)$")
+    it_executor_id: Optional[str] = Field(default=None, max_length=20)
+    form_data: dict = Field(default_factory=dict)
+    for_others: bool = False
+    beneficiary_employee_id: Optional[str] = Field(default=None, max_length=40)
+    beneficiary_name: Optional[str] = Field(default=None, max_length=120)
+    beneficiary_email: Optional[str] = Field(default=None, max_length=160)
+    beneficiary_department: Optional[str] = Field(default=None, max_length=80)
+    temporary_login: bool = False
+    temporary_days: Optional[int] = None
+
+
+class UAMBulkCreate(BaseModel):
+    """Several equipment requests raised together: one reviewer / QA, one e-signature.
+    Each line carries its own template; the flow is always HOD -> QA -> IT."""
+    plant: str = "P1"
+    reason: str = Field(min_length=1, max_length=2000)
+    reviewer_id: Optional[str] = None
+    qa_approver_id: Optional[str] = None
+    training_completed: Optional[str] = Field(default=None, pattern="^(YES|NA)$")
+    training_remark: Optional[str] = Field(default=None, max_length=2000)
+    training_attachment_id: Optional[int] = None
+    auth_password: Optional[str] = Field(default=None, max_length=100)
+    auth_reason: Optional[str] = Field(default=None, max_length=2000)
+    lines: list[UAMBulkLineIn] = Field(min_length=2, max_length=25)
+
+
+class UAMBulkOut(BaseModel):
+    bulk_code: str
+    employee_id: str
+    employee_name: str
+    employee_email: str
+    template: str
+    plant: str
+    reason: str
+    status: str
+    reviewer_id: Optional[str] = None
+    department_approver_id: Optional[str] = None
+    qa_approver_id: Optional[str] = None
+    rejection_reason: Optional[str] = None
+    auth_reason: Optional[str] = None
+    training_completed: Optional[str] = None
+    training_remark: Optional[str] = None
+    training_attachment_id: Optional[int] = None
+    pending_stage: Optional[str] = None
+    pending_with: Optional[str] = None
+    line_count: int = 0
+    lines: list[UAMRequestOut] = Field(default_factory=list)
+    created_at: datetime
+    updated_at: datetime
 
 
 # ---------- Asset Creation Workflow ----------
@@ -603,6 +666,7 @@ class DashboardSummary(BaseModel):
     recent_uam_requests: list[UAMRequestOut] = Field(default_factory=list)
     equipment_accessed: int = 0
     pending_review_requests: list[UAMRequestOut] = Field(default_factory=list)
+    pending_bulk_requests: list["UAMBulkOut"] = Field(default_factory=list)
 
 
 # ---------- Bulk Deactivation ----------

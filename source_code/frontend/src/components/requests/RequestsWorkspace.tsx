@@ -4,7 +4,7 @@ import { Plus } from "lucide-react";
 import { api } from "../../lib/api";
 import { useAuth } from "../../context/AuthContext";
 import { formatDate } from "../../lib/format";
-import type { UAMRequest } from "../../types";
+import type { UAMBulkRequest, UAMRequest } from "../../types";
 import { Card } from "../ui/Card";
 import { DataTable } from "../ui/DataTable";
 import { PageHeader } from "../ui/PageHeader";
@@ -20,6 +20,7 @@ const STATUS_OPTIONS: [string, string][] = [
   ["PENDING_DEPARTMENT_APPROVAL", "Department approval"],
   ["PENDING_QA_APPROVAL", "QA approval"],
   ["PENDING_EXECUTION", "Pending execution"],
+  ["IN_EXECUTION", "With IT (bulk in execution)"],
   ["PENDING_INITIATOR_ACK", "Awaiting acknowledgement"],
   ["CORRECTION_REQUIRED", "Correction required"],
   ["SUSPENDED", "Suspended"],
@@ -27,6 +28,10 @@ const STATUS_OPTIONS: [string, string][] = [
   ["REJECTED", "Rejected"],
   ["CANCELLED", "Cancelled"],
 ];
+
+type Row =
+  | { kind: "single"; req: UAMRequest; key: string; created: string }
+  | { kind: "bulk"; bulk: UAMBulkRequest; key: string; created: string };
 
 function assetLabel(r: UAMRequest) {
   const name = r.form_data?.asset_name as string | undefined;
@@ -62,6 +67,7 @@ export function RequestsWorkspace({ kind }: { kind: RequestKind }) {
   const search = params.get("q") ?? "";
   const creating = params.get("new");
   const [items, setItems] = useState<UAMRequest[]>([]);
+  const [bulks, setBulks] = useState<UAMBulkRequest[]>([]);
   const [loading, setLoading] = useState(true);
   const copy = COPY[kind];
 
@@ -73,8 +79,12 @@ export function RequestsWorkspace({ kind }: { kind: RequestKind }) {
 
   const load = useCallback(() => {
     setLoading(true);
-    api.listUAMRequests({ kind, status: status || undefined })
-      .then(setItems)
+    const lines = api.listUAMRequests({ kind, status: status || undefined }).then(setItems);
+    // Bulk requests (several equipment, one decision) are listed once, by their shared number
+    const bulkList = kind === "user"
+      ? api.listUAMBulk({ status: status || undefined }).then(setBulks).catch(() => setBulks([]))
+      : Promise.resolve(setBulks([]));
+    Promise.all([lines, bulkList])
       .catch((err) => showToast(err instanceof Error ? err.message : "Failed to load requests", "error"))
       .finally(() => setLoading(false));
   }, [kind, status, showToast]);
@@ -82,9 +92,15 @@ export function RequestsWorkspace({ kind }: { kind: RequestKind }) {
 
   const canCreate = currentUser?.role === "EMPLOYEE" || currentUser?.role === "ADMIN";
   const q = search.trim().toLowerCase();
-  const rows = q
-    ? items.filter((r) => `${r.request_code} ${r.asset_code} ${r.employee_name} ${r.beneficiary_name ?? ""} ${r.action}`.toLowerCase().includes(q))
-    : items;
+  // One row type for both: a bulk header stands for all of its equipment
+  const all: Row[] = [
+    ...bulks.map((b): Row => ({ kind: "bulk", bulk: b, key: `bulk-${b.bulk_code}`, created: b.created_at })),
+    ...items.map((r): Row => ({ kind: "single", req: r, key: r.request_code, created: r.created_at })),
+  ].sort((a, b) => b.created.localeCompare(a.created));
+  const rowText = (r: Row) => r.kind === "bulk"
+    ? `${r.bulk.bulk_code} ${r.bulk.employee_name} bulk ${r.bulk.lines.map((l) => l.asset_code).join(" ")}`
+    : `${r.req.request_code} ${r.req.asset_code} ${r.req.employee_name} ${r.req.beneficiary_name ?? ""} ${r.req.action}`;
+  const rows = q ? all.filter((r) => rowText(r).toLowerCase().includes(q)) : all;
   const listUrl = location.pathname + location.search;
 
   if (creating && canCreate) {
@@ -138,32 +154,51 @@ export function RequestsWorkspace({ kind }: { kind: RequestKind }) {
         ) : (
           <DataTable
             rows={rows}
-            rowKey={(r) => r.request_code}
+            rowKey={(r) => r.key}
             emptyMessage="No requests found."
             columns={[
               {
                 header: "Request",
-                render: (r) => <Link state={{ from: listUrl }} className="font-semibold text-brand-600 hover:text-brand-700" to={`/uam/requests/${r.request_code}`}>{r.request_code}</Link>,
+                render: (r: Row) => r.kind === "bulk"
+                  ? (
+                    <span className="whitespace-nowrap">
+                      <Link state={{ from: listUrl }} className="font-semibold text-brand-600 hover:text-brand-700" to={`/uam/bulk/${r.bulk.bulk_code}`}>{r.bulk.bulk_code}</Link>
+                      <Badge tone="blue" className="ml-2">Bulk</Badge>
+                    </span>
+                  )
+                  : <Link state={{ from: listUrl }} className="font-semibold text-brand-600 hover:text-brand-700" to={`/uam/requests/${r.req.request_code}`}>{r.req.request_code}</Link>,
               },
-              ...(kind === "user" ? [{ header: "Template", render: (r: UAMRequest) => <Badge tone="purple">{TEMPLATE_LABELS[r.template] ?? r.template}</Badge> }] : []),
-              { header: kind === "folder" ? "Folder / project" : "Asset", render: (r) => assetLabel(r) },
-              { header: "Action", render: (r) => ACTION_LABELS[r.action] ?? r.action },
-              { header: kind === "folder" ? "Permission" : "Role", render: (r) => r.requested_role },
-              { header: "Initiator", render: (r) => r.employee_name },
+              ...(kind === "user" ? [{ header: "Template", render: (r: Row) => {
+                const t = r.kind === "bulk" ? r.bulk.template : r.req.template;
+                return <Badge tone="purple">{TEMPLATE_LABELS[t] ?? t}</Badge>;
+              } }] : []),
+              {
+                header: kind === "folder" ? "Folder / project" : "Asset",
+                render: (r: Row) => r.kind === "bulk" ? <span className="text-slate-700">{r.bulk.line_count} equipment</span> : assetLabel(r.req),
+              },
+              { header: "Action", render: (r: Row) => r.kind === "bulk" ? <span className="text-slate-400">Various</span> : ACTION_LABELS[r.req.action] ?? r.req.action },
+              { header: kind === "folder" ? "Permission" : "Role", render: (r: Row) => r.kind === "bulk" ? <span className="text-slate-400">Various</span> : r.req.requested_role },
+              { header: "Initiator", render: (r: Row) => r.kind === "bulk" ? r.bulk.employee_name : r.req.employee_name },
               {
                 header: "For",
-                render: (r) => (r.for_others
-                  ? <span className="text-sm">{r.beneficiary_name} <span className="text-xs text-slate-400">({r.beneficiary_employee_id})</span></span>
-                  : <span className="text-slate-400">Self</span>),
+                render: (r: Row) => {
+                  if (r.kind === "bulk") return <span className="text-slate-400">Various</span>;
+                  return r.req.for_others
+                    ? <span className="text-sm">{r.req.beneficiary_name} <span className="text-xs text-slate-400">({r.req.beneficiary_employee_id})</span></span>
+                    : <span className="text-slate-400">Self</span>;
+                },
               },
-              { header: "Status", render: (r) => <StatusBadge status={r.status} /> },
+              { header: "Status", render: (r: Row) => <StatusBadge status={r.kind === "bulk" ? r.bulk.status : r.req.status} /> },
               {
                 header: "Pending with",
-                render: (r) => (r.pending_stage
-                  ? <span className="whitespace-nowrap text-sm">{r.pending_stage}{r.pending_with ? <span className="text-xs text-slate-400"> · {r.pending_with}</span> : null}</span>
-                  : <span className="text-slate-400">—</span>),
+                render: (r: Row) => {
+                  const x = r.kind === "bulk" ? r.bulk : r.req;
+                  return x.pending_stage
+                    ? <span className="whitespace-nowrap text-sm">{x.pending_stage}{x.pending_with ? <span className="text-xs text-slate-400"> · {x.pending_with}</span> : null}</span>
+                    : <span className="text-slate-400">—</span>;
+                },
               },
-              { header: "Created", render: (r) => <span className="whitespace-nowrap">{formatDate(r.created_at)}</span> },
+              { header: "Created", render: (r: Row) => <span className="whitespace-nowrap">{formatDate(r.created)}</span> },
             ]}
           />
         )}

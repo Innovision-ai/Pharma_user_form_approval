@@ -18,6 +18,7 @@ const config: Record<string, { label: string; tone: "amber" | "blue" | "purple" 
   PENDING_INITIATOR_ACK: { label: "Awaiting acknowledgement", tone: "blue" },
   CORRECTION_REQUIRED: { label: "Correction required", tone: "amber" },
   SUSPENDED: { label: "Suspended", tone: "amber" },
+  IN_EXECUTION: { label: "With IT (in execution)", tone: "blue" },
   CANCELLED: { label: "Cancelled", tone: "slate" },
   COMPLETED: { label: "Completed", tone: "green" },
   // Asset requests

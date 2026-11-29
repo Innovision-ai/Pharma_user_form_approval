@@ -211,7 +211,7 @@ export function UAMRequestDetailPage() {
             <Info label="Plant" value={request.plant} />
             <Info label="Initiator" value={`${request.employee_name} (${request.employee_id})`} />
             <Info label="Reviewer" value={request.reviewer_id} />
-            <Info label="Department approver" value={request.department_approver_id} />
+            {request.department_approver_id && <Info label="Department approver" value={request.department_approver_id} />}
             <Info label="QA approver" value={request.qa_approver_id} />
             <Info label="IT executor" value={request.it_executor_id ?? "Any IT executor"} />
             <Info label="Created" value={formatDateTime(request.created_at)} />
@@ -271,7 +271,7 @@ export function UAMRequestDetailPage() {
           <CardHeader><CardTitle>Workflow action</CardTitle></CardHeader>
           <CardBody className="space-y-4">
             <Field>
-              <FieldLabel>Comment{s !== "PENDING_INITIATOR_ACK" ? " (required to send back)" : ""}</FieldLabel>
+              <FieldLabel>Comment{APPROVAL_STAGES.includes(s) ? " (required to send back)" : ""}</FieldLabel>
               <Textarea rows={3} value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Add a note for this step..." />
             </Field>
             {isExecution && (
@@ -303,7 +303,7 @@ export function UAMRequestDetailPage() {
               )}
               {isExecution && (
                 <>
-                  <Button variant="secondary" onClick={() => openSign("correction")}>Send back for correction</Button>
+                  <Button variant="danger" onClick={() => openSign("reject")}>Reject</Button>
                   <Button onClick={() => openSign("execute")}>Complete execution</Button>
                 </>
               )}

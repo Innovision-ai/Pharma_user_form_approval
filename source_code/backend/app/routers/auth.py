@@ -1,17 +1,18 @@
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Form, HTTPException, status
 from fastapi.security import OAuth2PasswordRequestForm
-from pydantic import BaseModel
+from jose import JWTError, jwt
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app import password_policy
 from app.audit import log_audit
 from app.constants import MODULE_LABELS, MODULES, ROLE_MODULES
-from app.auth import ACCESS_TOKEN_EXPIRE_MINUTES, Token, create_access_token, verify_password
+from app.auth import ACCESS_TOKEN_EXPIRE_MINUTES, ALGORITHM, SECRET_KEY, Token, create_access_token, verify_password
 from app.database import get_db
-from app.deps import get_current_user, verify_current_password
+from app.deps import get_current_user, oauth2_scheme, verify_current_password
 from app.models import User
 
 router = APIRouter(tags=["auth"])
@@ -101,6 +102,53 @@ def login_for_access_token(
         data=claims, expires_delta=timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
     )
     return {"access_token": access_token, "token_type": "bearer"}
+
+
+class SessionModulesIn(BaseModel):
+    modules: list[str] = Field(min_length=1)
+
+
+@router.post("/api/auth/modules", response_model=Token)
+def change_session_modules(
+    payload: SessionModulesIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    token: str = Depends(oauth2_scheme),
+):
+    """Open other modules in the current session, without signing in again.
+
+    Module access depends only on the user's role (the same list the login page offers),
+    so no password is asked. The new token keeps the plant and the ORIGINAL expiry:
+    switching modules never extends a session."""
+    try:
+        claims = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+    except JWTError:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid session")
+    allowed = ROLE_MODULES.get(current_user.role, [])
+    chosen = [m.strip() for m in payload.modules if m.strip()]
+    not_allowed = [m for m in chosen if m not in allowed]
+    if not chosen:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Select at least one module")
+    if not_allowed:
+        raise HTTPException(status.HTTP_403_FORBIDDEN,
+                            f"User {current_user.employee_id} cannot open: {', '.join(not_allowed)}")
+    new_modules = [m for m in MODULES if m in chosen]
+    old_modules = claims.get("modules")
+    new_claims = {"sub": claims["sub"], "modules": new_modules}
+    if claims.get("plant"):
+        new_claims["plant"] = claims["plant"]
+    expires_at = datetime.utcfromtimestamp(claims["exp"]) if claims.get("exp") else None
+    remaining = (expires_at - datetime.utcnow()) if expires_at else timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
+    if remaining.total_seconds() <= 0:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Session expired")
+    if old_modules != new_modules:
+        log_audit(db, current_user, "MODULES_CHANGED",
+                  f"{current_user.employee_id} changed the open modules from "
+                  f"{', '.join(old_modules) if old_modules else 'all'} to {', '.join(new_modules)}",
+                  entity=f"User {current_user.employee_id}", field="Modules",
+                  old=", ".join(old_modules) if old_modules else "all", new=", ".join(new_modules),
+                  plant=claims.get("plant"))
+    return {"access_token": create_access_token(data=new_claims, expires_delta=remaining), "token_type": "bearer"}
 
 
 @router.get("/api/auth/plants")
