@@ -531,7 +531,7 @@ def create_request(
     _require_request_module(modules, payload.template)
     screen = PERM_FOLDER_REQUEST if payload.template == "FOLDER_PROJECT" else PERM_CREATE_REQUEST
     if not has_permission(db, current_user, screen):
-        raise HTTPException(status.HTTP_403_FORBIDDEN, f"Your role does not have access to {full_label(screen)}")
+        raise HTTPException(status.HTTP_403_FORBIDDEN, f"You do not have access to {full_label(screen)}")
     if current_user.role not in (ROLE_EMPLOYEE, ROLE_ADMIN):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Only an initiator can create a request")
     plant = _effective_plant(current_user, token_plant)

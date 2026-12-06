@@ -9,7 +9,7 @@ export function RequirePermission({ perm, children }: { perm: string; children: 
     return (
       <div className="flex h-full flex-col items-center justify-center text-center text-slate-500">
         <p className="text-lg font-semibold text-slate-700">Access restricted</p>
-        <p className="mt-1 text-sm">Your role does not have permission to view this page. Ask your IT Executor to grant it in Role Management.</p>
+        <p className="mt-1 text-sm">You do not have permission to view this page. Ask your IT Executor to grant it in Role Management.</p>
       </div>
     );
   }

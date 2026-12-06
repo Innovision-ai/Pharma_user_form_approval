@@ -45,12 +45,12 @@ def whoami(
     modules: Optional[list[str]] = Depends(get_session_modules),
     db: Session = Depends(get_db),
 ):
-    from app.permissions import allowed_modules, role_permissions
+    from app.permissions import allowed_modules, user_permissions
     out = UserOut.model_validate(current_user)
     out.selected_plant = plant
     out.password_expired = password_policy.is_expired(current_user)
-    out.allowed_modules = allowed_modules(db, current_user.role)
-    out.permissions = sorted(role_permissions(db, current_user.role))
+    out.allowed_modules = allowed_modules(db, current_user)
+    out.permissions = sorted(user_permissions(db, current_user))
     # Legacy sessions (no modules chosen at login) may use every allowed module. A module
     # whose access was removed in Role Management drops out of the open session too.
     out.selected_modules = ([m for m in modules if m in out.allowed_modules]
@@ -246,6 +246,15 @@ def update_user(
     user.plants = ",".join(plants_list) if plants_list else None
 
     new_snap = _user_snap(user)
+    if new_snap["role"] != old_snap["role"]:
+        # Per-user access was set against the old role: the user now starts from the new role's
+        from app.models import UserPermissionOverride
+        cleared = db.query(UserPermissionOverride).filter(UserPermissionOverride.employee_id == user.employee_id).delete()
+        if cleared:
+            log_audit(db, current_user, "USER_PERMISSIONS_RESET",
+                      f"User {user.employee_id}: {cleared} individual access change(s) cleared on role change",
+                      entity=f"User {user.employee_id}", field="Individual access",
+                      old=f"{cleared} change(s)", new="Role default", commit=False)
     db.commit()
     db.refresh(user)
 

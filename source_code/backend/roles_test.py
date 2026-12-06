@@ -85,6 +85,36 @@ with TestClient(app) as client:
     check(actions.count("ROLE_PERMISSION_REVOKED") == 2, f"revoked audit rows: {actions.count('ROLE_PERMISSION_REVOKED')}")
     check(actions.count("ROLE_PERMISSION_GRANTED") >= 2, "granted audit rows")
 
+    # ---------- Per-user access: two users with the same role can differ ----------
+    hod1, hod3 = token("HOD001"), token("HOD003")
+    check(client.get("/api/roles/users", headers=it).status_code == 403, "IT must not list user access")
+    u = client.get("/api/roles/users/HOD001", headers=admin).json()
+    check(u["added"] == [] and u["removed"] == [], "no individual changes yet")
+    want = [k for k in u["permissions"] if k != "folder_requests.folder_request"] + ["gxp_it.password_vault"]
+    ub = {"permissions": want, "auth_password": "password123", "auth_reason": "Vault custodian for QC"}
+    r = client.put("/api/roles/users/HOD001", json=ub, headers=admin)
+    check(r.status_code == 200 and r.json()["added"] == ["gxp_it.password_vault"]
+          and r.json()["removed"] == ["folder_requests.folder_request"], f"user save: {r.text[:200]}")
+    check(client.get("/api/vault", headers=hod1).status_code == 200, "HOD001 gets the vault")
+    check(client.get("/api/vault", headers=hod3).status_code == 403, "HOD003 (same role) does not")
+    me1 = client.get("/api/users/me", headers=hod1).json()
+    check("gxp_it" in me1["allowed_modules"] and "folder_requests" not in me1["allowed_modules"], f"HOD001 modules {me1['allowed_modules']}")
+    check("gxp_it.password_vault" not in client.get("/api/users/me", headers=hod3).json()["permissions"], "HOD003 permissions unchanged")
+    lst = {x["employee_id"]: x["changes"] for x in client.get("/api/roles/users", headers=admin).json()}
+    check(lst.get("HOD001") == 2 and lst.get("HOD003") == 0, f"change counts {lst.get('HOD001')}, {lst.get('HOD003')}")
+    # Role change reaching an individual addition makes it redundant
+    g = client.get("/api/roles/permissions", headers=admin).json()["grants"]
+    g["HOD"] = g["HOD"] + ["gxp_it.password_vault"]
+    client.put("/api/roles/permissions", json={**body, "grants": g}, headers=admin)
+    u = client.get("/api/roles/users/HOD001", headers=admin).json()
+    check(u["added"] == [] and u["removed"] == ["folder_requests.folder_request"], f"redundant override dropped: {u['added']} {u['removed']}")
+    # Reset to role = send the role's own list
+    r = client.put("/api/roles/users/HOD001", json={**ub, "permissions": u["role_permissions"]}, headers=admin)
+    check(r.json()["added"] == [] and r.json()["removed"] == [], "reset to role")
+    check(client.put("/api/roles/users/ADM001", json=ub, headers=admin).status_code == 400, "admin user locked")
+    actions = [a["action"] for a in client.get("/api/audit", headers=admin).json()]
+    check("USER_PERMISSION_GRANTED" in actions and "USER_PERMISSION_REVOKED" in actions, "user changes audited")
+
 print("\n".join(failures) if failures else "ROLES TEST PASSED")
 try:
     os.remove("_roles.db")

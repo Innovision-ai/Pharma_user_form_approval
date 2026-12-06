@@ -120,6 +120,11 @@ export const api = {
   getPermissionGrid: () => request<import("../types").PermissionGrid>("/api/roles/permissions"),
   savePermissionGrid: (grants: Record<string, string[]>, esign: ESign) =>
     request<import("../types").PermissionGrid & { changed: number }>("/api/roles/permissions", { method: "PUT", body: JSON.stringify({ grants, ...esign }) }),
+  listUserPermissions: () => request<import("../types").UserAccessRow[]>("/api/roles/users"),
+  getUserPermissions: (employee_id: string) =>
+    request<import("../types").UserPermissionView>(`/api/roles/users/${encodeURIComponent(employee_id)}`),
+  saveUserPermissions: (employee_id: string, permissions: string[], esign: ESign) =>
+    request<import("../types").UserPermissionView & { changed: number }>(`/api/roles/users/${encodeURIComponent(employee_id)}`, { method: "PUT", body: JSON.stringify({ permissions, ...esign }) }),
   getUserAccess: (employee_id: string) =>
     request<import("../types").UserAccess[]>(`/api/users/${employee_id}/access`),
   /** Admin: clear a user's Google Authenticator (lost phone) */

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Search, Upload, UserMinus, Unlock, Pencil, Power, Eye, Printer, Download, RotateCcw, Smartphone } from "lucide-react";
+import { Search, Upload, UserMinus, Unlock, Pencil, Power, Eye, Printer, Download, RotateCcw, Smartphone, ShieldCheck } from "lucide-react";
 import { Link } from "react-router-dom";
 import { api } from "../lib/api";
 import type { User, UserAccess } from "../types";
@@ -481,6 +481,9 @@ export function UserManagementPage() {
                   <div className="flex items-center gap-1.5">
                     <Button variant="secondary" size="sm" onClick={() => openView(u)} title="View user and the equipment where the user ID exists"><Eye size={13} /> View</Button>
                     <Button variant="secondary" size="sm" onClick={() => openEdit(u)} title="Edit user"><Pencil size={13} /> Edit</Button>
+                    <Link to={`/roles?tab=users&user=${encodeURIComponent(u.employee_id)}`} title="Modules, screens and actions this user can use">
+                      <Button variant="secondary" size="sm"><ShieldCheck size={13} /> Access</Button>
+                    </Link>
                     <Button variant="secondary" size="sm" onClick={() => handleToggleStatus(u)} title={u.active ? "Deactivate user" : "Activate user"}>
                       <Power size={13} /> {u.active ? "Deactivate" : "Activate"}
                     </Button>

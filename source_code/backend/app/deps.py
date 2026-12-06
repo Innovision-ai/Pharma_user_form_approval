@@ -55,7 +55,7 @@ def require_permission(*keys: str):
     def _check(user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> User:
         from app.permissions import full_label, has_permission
         if not any(has_permission(db, user, k) for k in keys):
-            raise HTTPException(status.HTTP_403_FORBIDDEN, f"Your role does not have access to {full_label(keys[0])}")
+            raise HTTPException(status.HTTP_403_FORBIDDEN, f"You do not have access to {full_label(keys[0])}")
         return user
 
     return _check

@@ -1,8 +1,11 @@
-"""Role management: which role may open which module / screen / action.
+"""Role management: which role (and which user) may open which module / screen / action.
 
 The catalog is a fixed tree (module > screen > action). Only leaf keys are stored in
 role_permissions; a module or screen is granted when any leaf under it is granted, so
 `has_permission(..., "gxp_it.preventive_maintenance")` means "can open the screen".
+
+Each user starts from their role's grants; user_permission_overrides adds or removes
+single permissions for that one user (two IT Support users can differ).
 
 ADMIN (IT Executor) always holds every permission: it owns this screen, and keeping it
 fixed means nobody can lock the whole system out of role management.
@@ -16,7 +19,7 @@ from app.constants import (
     MODULE_USER_REQUESTS, MODULES, ROLE_ADMIN, ROLE_EMPLOYEE, ROLE_HOD, ROLE_INVENTORY_REQUESTOR,
     ROLE_IT, ROLE_QA, USER_ROLES,
 )
-from app.models import RolePermission, User
+from app.models import RolePermission, User, UserPermissionOverride
 
 # Leaf keys used by the routers and the frontend
 PERM_CREATE_REQUEST = "user_requests.create_request"
@@ -130,11 +133,42 @@ def with_requirements(keys) -> set[str]:
     return out
 
 
+def without_orphans(keys: set[str]) -> set[str]:
+    """Drop actions whose required access is missing (no Edit without View)."""
+    return {k for k in keys if k not in REQUIRES or REQUIRES[k] in keys}
+
+
 def role_permissions(db: Session, role: str) -> set[str]:
     if role == ROLE_ADMIN:
         return set(ALL_PERMISSIONS)
     rows = db.query(RolePermission.permission).filter(RolePermission.role == role).all()
     return {r[0] for r in rows if r[0] in PERMISSION_LABELS}
+
+
+def user_overrides(db: Session, employee_id: str) -> tuple[set[str], set[str]]:
+    """(added, removed) relative to the user's role."""
+    rows = db.query(UserPermissionOverride).filter(UserPermissionOverride.employee_id == employee_id).all()
+    added = {r.permission for r in rows if r.granted and r.permission in PERMISSION_LABELS}
+    removed = {r.permission for r in rows if not r.granted and r.permission in PERMISSION_LABELS}
+    return added, removed
+
+
+def user_permissions(db: Session, user: User) -> set[str]:
+    """Effective access: role grants + this user's additions - this user's removals."""
+    if user.role == ROLE_ADMIN:
+        return set(ALL_PERMISSIONS)
+    added, removed = user_overrides(db, user.employee_id)
+    return without_orphans(with_requirements((role_permissions(db, user.role) | added) - removed))
+
+
+def set_user_permissions(db: Session, user: User, keys: set[str]) -> None:
+    """Store `keys` as the user's access, as the difference from their role."""
+    role = role_permissions(db, user.role)
+    db.query(UserPermissionOverride).filter(UserPermissionOverride.employee_id == user.employee_id).delete()
+    db.add_all(UserPermissionOverride(employee_id=user.employee_id, permission=k, granted=True)
+               for k in sorted(keys - role))
+    db.add_all(UserPermissionOverride(employee_id=user.employee_id, permission=k, granted=False)
+               for k in sorted(role - keys))
 
 
 def all_grants(db: Session) -> dict[str, list[str]]:
@@ -152,9 +186,9 @@ def granted(perms: set[str], key: str) -> bool:
 
 
 def has_permission(db: Session, user: Optional[User], key: str) -> bool:
-    return bool(user) and granted(role_permissions(db, user.role), key)
+    return bool(user) and granted(user_permissions(db, user), key)
 
 
-def allowed_modules(db: Session, role: str) -> list[str]:
-    perms = role_permissions(db, role)
+def allowed_modules(db: Session, user: User) -> list[str]:
+    perms = user_permissions(db, user)
     return [m for m in MODULES if granted(perms, m)]

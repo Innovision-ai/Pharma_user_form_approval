@@ -90,7 +90,7 @@ def login_for_access_token(
         claims["plant"] = plant
     # Modules opened for this session (only those the role allows)
     if form_data.modules is not None:
-        allowed = allowed_modules(db, user.role)
+        allowed = allowed_modules(db, user)
         chosen = [m.strip() for m in form_data.modules.split(",") if m.strip()]
         if not chosen:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "Select at least one module")
@@ -125,7 +125,7 @@ def change_session_modules(
         claims = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
     except JWTError:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid session")
-    allowed = allowed_modules(db, current_user.role)
+    allowed = allowed_modules(db, current_user)
     chosen = [m.strip() for m in payload.modules if m.strip()]
     not_allowed = [m for m in chosen if m not in allowed]
     if not chosen:
@@ -161,7 +161,7 @@ def list_login_plants(employee_id: str, db: Session = Depends(get_db)):
         return {"plants": [], "modules": []}
     return {
         "plants": user.plants_list(),
-        "modules": [{"code": m, "label": MODULE_LABELS[m]} for m in allowed_modules(db, user.role)],
+        "modules": [{"code": m, "label": MODULE_LABELS[m]} for m in allowed_modules(db, user)],
     }
 
 

@@ -388,3 +388,15 @@ class RolePermission(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     role: Mapped[str] = mapped_column(String(20), index=True)
     permission: Mapped[str] = mapped_column(String(80))
+
+
+class UserPermissionOverride(Base):
+    """Per-user change to the role default: granted=True adds a permission the role
+    does not have, granted=False removes one it does (app.permissions.user_permissions)."""
+    __tablename__ = "user_permission_overrides"
+    __table_args__ = (UniqueConstraint("employee_id", "permission"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    employee_id: Mapped[str] = mapped_column(String(20), index=True)
+    permission: Mapped[str] = mapped_column(String(80))
+    granted: Mapped[bool] = mapped_column(Boolean)

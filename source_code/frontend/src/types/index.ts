@@ -36,6 +36,12 @@ export interface User {
 export interface PermissionNode { key: string; label: string; requires?: string; children?: PermissionNode[] }
 export interface RoleColumn { code: Role; label: string; locked: boolean; users: number }
 export interface PermissionGrid { catalog: PermissionNode[]; roles: RoleColumn[]; grants: Record<string, string[]> }
+/** A user in the Role Management user list; `changes` = permissions set differently from the role */
+export interface UserAccessRow { employee_id: string; name: string; role: Role; role_label: string; department: string; active: boolean; changes: number }
+/** One user's access: role default, their own additions / removals and the result */
+export interface UserPermissionView extends Omit<UserAccessRow, "changes"> {
+  plant: string; locked: boolean; role_permissions: string[]; added: string[]; removed: string[]; permissions: string[];
+}
 
 export type ModuleCode = "user_requests" | "folder_requests" | "master" | "gxp_it" | "reports";
 export interface LoginModule { code: ModuleCode; label: string }
