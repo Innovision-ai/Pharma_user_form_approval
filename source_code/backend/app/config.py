@@ -16,10 +16,10 @@ CORS_ORIGINS = [
     "https://frontend-six-rust-93.vercel.app",
 ]
 # Other deployments of our frontend on Vercel: preview builds of the "frontend"
-# project and the "pharma-frontend-v2" project (new-version links).
+# project and the "pharma-frontend-v2" / "pharma-frontend-v3" projects (new-version links).
 CORS_ORIGIN_REGEX = (
     r"https://(frontend-[a-z0-9-]+-samarths-projects-177c353a"
-    r"|pharma-frontend-v2(-[a-z0-9-]+-samarths-projects-177c353a)?)\.vercel\.app"
+    r"|pharma-frontend-v[23](-[a-z0-9-]+-samarths-projects-177c353a)?)\.vercel\.app"
 )
 
 IT_NOTIFICATION_EMAIL = os.getenv("IT_NOTIFICATION_EMAIL", "it.support@company.com")
