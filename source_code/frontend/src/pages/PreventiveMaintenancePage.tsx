@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Calendar, Download, History, Plus, Printer, Search, Trash2 } from "lucide-react";
 import { api } from "../lib/api";
 import { useAuth } from "../context/AuthContext";
+import { PERM } from "../lib/permissions";
 import type { PMRow } from "../types";
 import { Card } from "../components/ui/Card";
 import { DataTable, type Column } from "../components/ui/DataTable";
@@ -50,9 +51,9 @@ const csvRow = (r: PMRow) => [
 const CSV_HEADERS = ["Code", "System Name", "Computer System ID", "System ID", "Department", "Frequency (months)", "Last PM", "Next PM", "Source"];
 
 export function PreventiveMaintenancePage() {
-  const { currentUser } = useAuth();
+  const { can } = useAuth();
   const { showToast } = useToast();
-  const canUpdate = currentUser?.role === "IT" || currentUser?.role === "ADMIN";
+  const canUpdate = can(PERM.pmEdit);
 
   const [rows, setRows] = useState<PMRow[]>([]);
   const [loading, setLoading] = useState(true);

@@ -8,8 +8,9 @@ from app.constants import MODULE_MASTER
 from app.deps import require_module
 from app.timeutil import local_today
 from app.database import get_db
-from app.deps import get_current_user, get_optional_plant, require_role
-from app.constants import ROLE_ADMIN, ASSET_STATUS_APPROVED
+from app.deps import get_current_user, get_optional_plant, require_permission
+from app.permissions import PERM_EQUIPMENT_MASTER
+from app.constants import ASSET_STATUS_APPROVED
 from app.models import AuditLog, Equipment, User, AssetCreationRequest
 from app.schemas import EquipmentCreate, EquipmentOut, EquipmentUpdate, StatusToggle
 from app.audit import log_audit, diff_and_log
@@ -200,7 +201,7 @@ FIELD_LABELS = {
 def create_equipment(
     payload: EquipmentCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_role(ROLE_ADMIN)),
+    current_user: User = Depends(require_permission(PERM_EQUIPMENT_MASTER)),
 ):
     if payload.validation_status == "validated":
         _require_approved_create(db, None)
@@ -245,7 +246,7 @@ def update_equipment(
     code: str,
     payload: EquipmentUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_role(ROLE_ADMIN)),
+    current_user: User = Depends(require_permission(PERM_EQUIPMENT_MASTER)),
 ):
     item = _get_or_404(db, code)
 
@@ -287,7 +288,7 @@ def toggle_equipment_status(
     code: str,
     payload: StatusToggle,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_role(ROLE_ADMIN)),
+    current_user: User = Depends(require_permission(PERM_EQUIPMENT_MASTER)),
 ):
     item = _get_or_404(db, code)
     old_active = item.active

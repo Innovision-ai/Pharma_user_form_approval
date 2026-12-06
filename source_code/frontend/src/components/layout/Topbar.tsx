@@ -15,7 +15,7 @@ import { ChangePasswordDialog } from "../ChangePasswordDialog";
 
 const ROLE_TONE: Record<string, "blue" | "amber" | "purple" | "green" | "slate"> = { EMPLOYEE: "blue", HOD: "amber", QA: "purple", IT: "green", ADMIN: "slate", INVENTORY_REQUESTOR: "green" };
 const TITLES: Record<string, string> = {
-  "/dashboard": "Dashboard", "/equipment": "Equipment Master", "/users": "User Management", "/inventory": "Inventory Report",
+  "/dashboard": "Dashboard", "/equipment": "Equipment Master", "/users": "User Management", "/roles": "Role Management", "/inventory": "Inventory Report",
   "/requests/new": "Create Access Request", "/requests/mine": "My Requests", "/approvals": "Approval Inbox", "/it-queue": "IT Provisioning",
   "/audit": "Audit Trail", "/notifications": "Notifications", "/uam/requests": "Requests", "/uam/requests/new": "Create Request", "/uam/requests/for-others": "Request for Others",
   "/asset-requests": "Asset Requests", "/asset-requests/new": "New Asset Request", "/periodic-review": "Periodic Review Management",
@@ -39,7 +39,7 @@ interface SearchHit { key: string; group: string; label: string; sub?: string; t
 
 /** Workspace search (Ctrl/⌘ + K): pages, equipment, requests and asset requests. */
 function SearchPalette({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { currentUser, selectedModules } = useAuth();
+  const { currentUser, selectedModules, can } = useAuth();
   const navigate = useNavigate();
   const [query, setQuery] = useState("");
   const [records, setRecords] = useState<SearchHit[]>([]);
@@ -77,12 +77,12 @@ function SearchPalette({ open, onClose }: { open: boolean; onClose: () => void }
   const hits = useMemo(() => {
     if (!currentUser) return [];
     const q = query.trim().toLowerCase();
-    const pages: SearchHit[] = navItemsFor(selectedModules, currentUser.role)
+    const pages: SearchHit[] = navItemsFor(selectedModules, currentUser.role, can)
       .map((n) => ({ key: `page-${n.to}`, group: "Pages", label: n.label, to: n.to }));
     const all = [...pages, ...records];
     if (!q) return pages;
     return all.filter((h) => `${h.label} ${h.sub ?? ""}`.toLowerCase().includes(q)).slice(0, 30);
-  }, [query, records, currentUser, selectedModules]);
+  }, [query, records, currentUser, selectedModules, can]);
 
   useEffect(() => setActive(0), [query]);
 

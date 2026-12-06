@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Calendar, Download, Printer, Search } from "lucide-react";
 import { api } from "../lib/api";
 import { useAuth } from "../context/AuthContext";
+import { PERM } from "../lib/permissions";
 import type { BackupScheduleRow } from "../types";
 import { Card } from "../components/ui/Card";
 import { DataTable, type Column } from "../components/ui/DataTable";
@@ -38,9 +39,9 @@ const csvRow = (r: BackupScheduleRow) => [
 ];
 
 export function BackupSchedulePage() {
-  const { currentUser } = useAuth();
+  const { can } = useAuth();
   const { showToast } = useToast();
-  const canUpdate = currentUser?.role === "IT" || currentUser?.role === "ADMIN";
+  const canUpdate = can(PERM.backupCreate);
 
   const [rows, setRows] = useState<BackupScheduleRow[]>([]);
   const [loading, setLoading] = useState(true);

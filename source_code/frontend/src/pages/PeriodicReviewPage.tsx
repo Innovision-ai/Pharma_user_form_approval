@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Calendar, Download, History, Printer } from "lucide-react";
 import { api } from "../lib/api";
 import { useAuth } from "../context/AuthContext";
+import { PERM } from "../lib/permissions";
 import type { PeriodicReviewRow, ReviewHistory } from "../types";
 import { Card } from "../components/ui/Card";
 import { DataTable, type Column } from "../components/ui/DataTable";
@@ -46,9 +47,9 @@ const csvRow = (r: PeriodicReviewRow) => [
 ];
 
 export function PeriodicReviewPage() {
-  const { currentUser } = useAuth();
+  const { can } = useAuth();
   const { showToast } = useToast();
-  const canUpdate = currentUser?.role === "IT" || currentUser?.role === "ADMIN";
+  const canUpdate = can(PERM.periodicReviewEdit);
 
   const [rows, setRows] = useState<PeriodicReviewRow[]>([]);
   const [loading, setLoading] = useState(true);

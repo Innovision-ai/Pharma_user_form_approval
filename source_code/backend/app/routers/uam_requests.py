@@ -19,10 +19,12 @@ from app.constants import (
 )
 from app.database import get_db
 from app.deps import (
-    get_current_plant, get_current_user, get_session_modules, module_selected, verify_current_password,
+    get_current_plant, get_current_user, get_session_modules, module_selected, require_permission,
+    verify_current_password,
 )
 from app.models import Attachment, AuditLog, Equipment, Notification, UAMBulkRequest, UAMRequest, User
 from app.numbering import next_year_code
+from app.permissions import PERM_CREATE_REQUEST, PERM_DEACTIVATE_ALL, PERM_FOLDER_REQUEST, full_label, has_permission
 from app.schemas import (
     BulkDeactivateRequest, SelfDeactivateRequest, UAMAckOut, UAMAction, UAMReassign,
     UAMRequestCreate, UAMRequestOut,
@@ -527,6 +529,9 @@ def create_request(
     modules: Optional[list[str]] = Depends(get_session_modules),
 ):
     _require_request_module(modules, payload.template)
+    screen = PERM_FOLDER_REQUEST if payload.template == "FOLDER_PROJECT" else PERM_CREATE_REQUEST
+    if not has_permission(db, current_user, screen):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, f"Your role does not have access to {full_label(screen)}")
     if current_user.role not in (ROLE_EMPLOYEE, ROLE_ADMIN):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Only an initiator can create a request")
     plant = _effective_plant(current_user, token_plant)
@@ -575,7 +580,7 @@ def create_request(
 def self_deactivate(
     payload: SelfDeactivateRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permission(PERM_DEACTIVATE_ALL)),
     token_plant: Optional[str] = Depends(get_current_plant),
 ):
     """Any user can ask for all of their own access to be deactivated (one

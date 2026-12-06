@@ -19,7 +19,8 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.constants import MODULE_GXP_IT
-from app.deps import require_module
+from app.deps import require_module, require_permission
+from app.permissions import PERM_BACKUP, PERM_BACKUP_CREATE
 from app.database import get_db
 from app.deps import get_current_user, get_current_plant, verify_current_password
 from app.models import BackupScheduleEntry, Equipment, User
@@ -115,7 +116,7 @@ def _build_row(eq: Equipment, entry: Optional[BackupScheduleEntry]) -> dict:
     }
 
 
-@router.get("")
+@router.get("", dependencies=[Depends(require_permission(PERM_BACKUP))])
 def list_backup_schedule(
     type: Optional[str] = None,
     department: Optional[str] = None,
@@ -135,7 +136,7 @@ def list_backup_schedule(
     return rows
 
 
-@router.get("/planner")
+@router.get("/planner", dependencies=[Depends(require_permission(PERM_BACKUP))])
 def get_planner(
     year: int,
     month: Optional[int] = None,
@@ -161,7 +162,7 @@ def get_planner(
     return rows
 
 
-@router.put("/{equipment_code}/update-done")
+@router.put("/{equipment_code}/update-done", dependencies=[Depends(require_permission(PERM_BACKUP_CREATE))])
 def update_done(
     equipment_code: str,
     payload: dict,

@@ -17,7 +17,8 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.constants import MODULE_GXP_IT
-from app.deps import require_module
+from app.deps import require_module, require_permission
+from app.permissions import PERM_PR, PERM_PR_EDIT
 from app.timeutil import local_today
 from app.database import get_db
 from app.deps import get_current_user, get_current_plant, verify_current_password
@@ -100,7 +101,7 @@ def _build_row(eq: Equipment, entry: Optional[PeriodicReviewEntry]) -> dict:
     }
 
 
-@router.get("")
+@router.get("", dependencies=[Depends(require_permission(PERM_PR))])
 def list_periodic_review(
     type: Optional[str] = None,
     department: Optional[str] = None,
@@ -119,7 +120,7 @@ def list_periodic_review(
     return rows
 
 
-@router.get("/due")
+@router.get("/due", dependencies=[Depends(require_permission(PERM_PR))])
 def list_due(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
@@ -138,7 +139,7 @@ def list_due(
     return rows
 
 
-@router.get("/planner")
+@router.get("/planner", dependencies=[Depends(require_permission(PERM_PR))])
 def get_planner(
     year: int,
     month: Optional[int] = None,
@@ -165,7 +166,7 @@ def get_planner(
     return rows
 
 
-@router.put("/{equipment_code}/update-done")
+@router.put("/{equipment_code}/update-done", dependencies=[Depends(require_permission(PERM_PR_EDIT))])
 def update_done(
     equipment_code: str,
     payload: dict,
@@ -232,7 +233,7 @@ def update_done(
     return _build_row(eq, entry)
 
 
-@router.get("/history/{equipment_code}")
+@router.get("/history/{equipment_code}", dependencies=[Depends(require_permission(PERM_PR))])
 def get_review_history(
     equipment_code: str,
     db: Session = Depends(get_db),

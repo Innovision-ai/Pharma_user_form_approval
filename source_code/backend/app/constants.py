@@ -36,15 +36,8 @@ MODULE_LABELS = {
     MODULE_GXP_IT: "GxP IT Operations",
     MODULE_REPORTS: "Reports",
 }
-# Which modules each role may open. Single place to adjust access.
-ROLE_MODULES = {
-    ROLE_EMPLOYEE: [MODULE_USER_REQUESTS, MODULE_FOLDER_REQUESTS, MODULE_MASTER],
-    ROLE_HOD: [MODULE_USER_REQUESTS, MODULE_FOLDER_REQUESTS, MODULE_MASTER],
-    ROLE_QA: [MODULE_USER_REQUESTS, MODULE_FOLDER_REQUESTS, MODULE_MASTER],
-    ROLE_ADMIN: list(MODULES),
-    ROLE_IT: [MODULE_USER_REQUESTS, MODULE_FOLDER_REQUESTS, MODULE_MASTER, MODULE_GXP_IT],
-    ROLE_INVENTORY_REQUESTOR: [MODULE_MASTER],
-}
+# Which modules / screens each role may open is set on the Role Management screen
+# (app.permissions; defaults in permissions.DEFAULT_GRANTS).
 
 # Equipment lifecycle labels used everywhere in the UI/reports: Active / Retired
 # (stored as Equipment.active True/False).

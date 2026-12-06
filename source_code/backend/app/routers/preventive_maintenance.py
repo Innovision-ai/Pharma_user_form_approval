@@ -20,7 +20,8 @@ from sqlalchemy.orm import Session
 from datetime import datetime
 
 from app.constants import MODULE_GXP_IT
-from app.deps import require_module
+from app.deps import require_module, require_permission
+from app.permissions import PERM_PM, PERM_PM_EDIT
 from app.database import get_db, Base
 from app.deps import get_current_user, get_current_plant, verify_current_password
 from app.models import Equipment, PreventiveMaintenanceEntry, User
@@ -149,7 +150,7 @@ def _build_additional_row(sys: AdditionalPMSystem) -> dict:
 # Endpoints
 # ---------------------------------------------------------------------------
 
-@router.get("")
+@router.get("", dependencies=[Depends(require_permission(PERM_PM))])
 def list_pm(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
@@ -173,7 +174,7 @@ def list_pm(
     return rows
 
 
-@router.get("/planner")
+@router.get("/planner", dependencies=[Depends(require_permission(PERM_PM))])
 def get_planner(
     year: int,
     month: Optional[int] = None,
@@ -197,7 +198,7 @@ def get_planner(
     return result
 
 
-@router.get("/history/{equipment_code}")
+@router.get("/history/{equipment_code}", dependencies=[Depends(require_permission(PERM_PM))])
 def get_pm_history(
     equipment_code: str,
     db: Session = Depends(get_db),
@@ -229,7 +230,7 @@ def get_pm_history(
     ]
 
 
-@router.put("/{equipment_code}/update-done")
+@router.put("/{equipment_code}/update-done", dependencies=[Depends(require_permission(PERM_PM_EDIT))])
 def update_done(
     equipment_code: str,
     payload: dict,
@@ -300,7 +301,7 @@ def update_done(
 # Additional PM Systems CRUD
 # ---------------------------------------------------------------------------
 
-@router.get("/additional")
+@router.get("/additional", dependencies=[Depends(require_permission(PERM_PM))])
 def list_additional_systems(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
@@ -312,7 +313,7 @@ def list_additional_systems(
     return [_build_additional_row(s) for s in q.all()]
 
 
-@router.post("/additional", status_code=status.HTTP_201_CREATED)
+@router.post("/additional", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_permission(PERM_PM_EDIT))])
 def add_additional_system(
     payload: dict,
     db: Session = Depends(get_db),
@@ -342,7 +343,7 @@ def add_additional_system(
     return _build_additional_row(sys)
 
 
-@router.put("/additional/{system_id}")
+@router.put("/additional/{system_id}", dependencies=[Depends(require_permission(PERM_PM_EDIT))])
 def update_additional_system(
     system_id: int,
     payload: dict,
@@ -410,7 +411,7 @@ def update_additional_system(
     return _build_additional_row(sys)
 
 
-@router.delete("/additional/{system_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/additional/{system_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(require_permission(PERM_PM_EDIT))])
 def delete_additional_system(
     system_id: int,
     db: Session = Depends(get_db),

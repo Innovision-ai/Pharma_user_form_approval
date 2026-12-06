@@ -43,14 +43,18 @@ def whoami(
     current_user: User = Depends(get_current_user),
     plant: Optional[str] = Depends(get_current_plant),
     modules: Optional[list[str]] = Depends(get_session_modules),
+    db: Session = Depends(get_db),
 ):
-    from app.constants import ROLE_MODULES
+    from app.permissions import allowed_modules, role_permissions
     out = UserOut.model_validate(current_user)
     out.selected_plant = plant
     out.password_expired = password_policy.is_expired(current_user)
-    out.allowed_modules = ROLE_MODULES.get(current_user.role, [])
-    # Legacy sessions (no modules chosen at login) may use every allowed module
-    out.selected_modules = modules if modules is not None else out.allowed_modules
+    out.allowed_modules = allowed_modules(db, current_user.role)
+    out.permissions = sorted(role_permissions(db, current_user.role))
+    # Legacy sessions (no modules chosen at login) may use every allowed module. A module
+    # whose access was removed in Role Management drops out of the open session too.
+    out.selected_modules = ([m for m in modules if m in out.allowed_modules]
+                            if modules is not None else out.allowed_modules)
     return out
 
 

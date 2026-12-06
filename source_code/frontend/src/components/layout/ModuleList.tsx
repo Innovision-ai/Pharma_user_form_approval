@@ -14,7 +14,7 @@ import type { ModuleCode } from "../../types";
  * and lands on that module's home page.
  */
 export function ModuleList({ onDone, testIdPrefix }: { onDone?: () => void; testIdPrefix: string }) {
-  const { currentUser, allowedModules, selectedModules, activeModule, setActiveModule, openModule } = useAuth();
+  const { currentUser, allowedModules, selectedModules, activeModule, setActiveModule, openModule, can } = useAuth();
   const { showToast } = useToast();
   const navigate = useNavigate();
   const [busy, setBusy] = useState<ModuleCode | null>(null);
@@ -30,7 +30,7 @@ export function ModuleList({ onDone, testIdPrefix }: { onDone?: () => void; test
       // the same step: otherwise the page we are leaving would flip the active module back.
       if (!selectedModules.includes(code)) await openModule(code, { activate: false });
       setActiveModule(code);
-      navigate(moduleHome(code, currentUser.role));
+      navigate(moduleHome(code, currentUser.role, can));
       onDone?.();
     } catch (e) {
       showToast(e instanceof Error ? e.message : "Could not open this module", "error");

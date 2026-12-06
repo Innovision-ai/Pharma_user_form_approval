@@ -664,15 +664,18 @@ r = client.post("/api/users/import", json={"users": [
 check(28, "AD / ERP import creates user", r.status_code == 200 and r.json()["created"] == [f"AD{TAG}"], r.text[:200])
 
 # ---------- Vault (rows 46-48) ----------
+# Password Vault is a GxP IT screen: granted to IT Support / IT Executor in Role Management
+r = client.get("/api/vault", headers=EMP)
+check("RM", "vault refused for a role without the permission", r.status_code == 403, r.status_code)
 r = client.post("/api/vault", json={"equipment_code": code2, "equipment_name": "E2E", "password": "Old#1",
-                                    "created_date": str(date.today() - timedelta(days=85)), "expiry_days": 90}, headers=EMP)
+                                    "created_date": str(date.today() - timedelta(days=85)), "expiry_days": 90}, headers=IT)
 vid = r.json()["id"]
-notes = client.get("/api/notifications", headers=EMP).json()
+notes = client.get("/api/notifications", headers=IT).json()
 check(46, "notification 10 days before vault expiry",
       any(n["request_code"] == f"VAULT-{vid}-EXPIRY" and n["status"] != "RESOLVED" for n in notes))
-r = client.put(f"/api/vault/{vid}", json={"password": "New#2", "expiry_days": 90}, headers=EMP)
+r = client.put(f"/api/vault/{vid}", json={"password": "New#2", "expiry_days": 90}, headers=IT)
 check(46, "vault edit resets created/updated date", r.json().get("created_date") == str(date.today()), r.text[:200])
-notes = client.get("/api/notifications", headers=EMP).json()
+notes = client.get("/api/notifications", headers=IT).json()
 check(46, "expiry notification closed after password update",
       all(n["status"] == "RESOLVED" for n in notes if n["request_code"] == f"VAULT-{vid}-EXPIRY"))
 audit = client.get("/api/audit", params={"limit": 30}, headers=ADM).json()
@@ -795,35 +798,35 @@ check("R-05", "report: equipment header + Sr No, name, user ID, role, status",
 # Password vault with Google Authenticator
 import pyotp  # noqa: E402
 
-lst = client.get("/api/vault", headers=EMP).json()
+lst = client.get("/api/vault", headers=IT).json()
 check("V", "vault list never carries passwords", lst and all(not v.get("password") for v in lst), lst[:1])
-r = client.post(f"/api/vault/{vid}/reveal", json={"code": "123456"}, headers=EMP)
+r = client.post(f"/api/vault/{vid}/reveal", json={"code": "123456"}, headers=IT)
 check("V", "reveal refused before authenticator setup", r.status_code == 400, r.status_code)
-setup = client.post("/api/vault/authenticator/setup", headers=EMP).json()
+setup = client.post("/api/vault/authenticator/setup", headers=IT).json()
 check("V", "authenticator setup returns QR", setup.get("qr_svg", "").lstrip().startswith("<svg") and "otpauth://" in setup.get("otpauth_uri", ""), setup.keys())
 totp = pyotp.TOTP(setup["secret"])
-r = client.post("/api/vault/authenticator/enable", json={"code": totp.now()}, headers=EMP)
+r = client.post("/api/vault/authenticator/enable", json={"code": totp.now()}, headers=IT)
 check("V", "authenticator enabled with a valid code", r.status_code == 200, r.text[:200])
-r = client.post(f"/api/vault/{vid}/reveal", json={"code": "12345"}, headers=EMP)
+r = client.post(f"/api/vault/{vid}/reveal", json={"code": "12345"}, headers=IT)
 check("V", "code must be 6 digits", r.status_code == 422, r.status_code)
-r = client.post(f"/api/vault/{vid}/reveal", json={"code": totp.now()}, headers=EMP)
+r = client.post(f"/api/vault/{vid}/reveal", json={"code": totp.now()}, headers=IT)
 check("V", "same code cannot be reused (replay)", r.status_code == 401, r.status_code)
 nxt = totp.at(datetime.now(timezone.utc).timestamp() + 30)
-r = client.post(f"/api/vault/{vid}/reveal", json={"code": nxt}, headers=EMP)
+r = client.post(f"/api/vault/{vid}/reveal", json={"code": nxt}, headers=IT)
 check("V", "password revealed with a fresh code for a limited time",
       r.status_code == 200 and r.json().get("password") == "New#2" and r.json().get("reveal_seconds") == 30, r.text[:200])
-r = client.post(f"/api/vault/{vid}/reveal", json={"code": nxt}, headers=HOD)
+r = client.post(f"/api/vault/{vid}/reveal", json={"code": nxt}, headers=ADM)
 check("V", "other users cannot reveal someone else's entry", r.status_code in (400, 403), r.status_code)
 for _ in range(5):
-    client.post(f"/api/vault/{vid}/reveal", json={"code": "000000"}, headers=EMP)
-r = client.post(f"/api/vault/{vid}/reveal", json={"code": totp.at(datetime.now(timezone.utc).timestamp() + 60)}, headers=EMP)
+    client.post(f"/api/vault/{vid}/reveal", json={"code": "000000"}, headers=IT)
+r = client.post(f"/api/vault/{vid}/reveal", json={"code": totp.at(datetime.now(timezone.utc).timestamp() + 60)}, headers=IT)
 check("V", "locked after 5 wrong codes", r.status_code == 429, r.status_code)
 aud = client.get("/api/audit", params={"limit": 50}, headers=ADM).json()
 check("V", "vault views and failures audited",
       any(a["action"] == "VAULT_PASSWORD_VIEWED" for a in aud) and any(a["action"] == "VAULT_TOTP_FAILED" for a in aud))
-r = client.post("/api/users/EMP001/reset-authenticator", headers=ADM)
-check("V", "admin resets authenticator", r.status_code == 200 and not client.get("/api/vault/authenticator", headers=EMP).json()["enabled"], r.text[:200])
-r = client.post("/api/vault/authenticator/setup", headers=EMP)
+r = client.post("/api/users/IT001/reset-authenticator", headers=ADM)
+check("V", "admin resets authenticator", r.status_code == 200 and not client.get("/api/vault/authenticator", headers=IT).json()["enabled"], r.text[:200])
+r = client.post("/api/vault/authenticator/setup", headers=IT)
 check("V", "user can set up again after reset", r.status_code == 200, r.status_code)
 
 failed = [r for r in results if not r[2]]

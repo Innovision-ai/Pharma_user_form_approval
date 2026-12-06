@@ -7,14 +7,15 @@ from sqlalchemy.orm import Session
 from app.access import user_access
 from app.constants import MODULE_REPORTS
 from app.database import get_db
-from app.deps import get_current_plant, get_current_user, require_module
+from app.deps import get_current_plant, get_current_user, require_module, require_permission
+from app.permissions import PERM_USER_STATUS_REPORT
 from app.models import Equipment, User
 
 router = APIRouter(prefix="/api/reports", tags=["reports"],
                    dependencies=[Depends(require_module(MODULE_REPORTS))])
 
 
-@router.get("/equipment-users")
+@router.get("/equipment-users", dependencies=[Depends(require_permission(PERM_USER_STATUS_REPORT))])
 def equipment_user_report(
     equipment_code: Optional[str] = None,
     status_filter: str = Query(default="all", alias="status", pattern="^(active|inactive|all)$"),

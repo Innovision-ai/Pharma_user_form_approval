@@ -10,8 +10,8 @@ from app.models import Equipment
 from app.schema_compat import ensure_compatible_schema
 from app.routers import admin, approvers, audit, dashboard, equipment, notifications, requests, users, auth, uam_requests, reports
 from app.routers import asset_requests, periodic_review, backup_schedule, preventive_maintenance, password_vault, meta
-from app.routers import attachments, jobs, uam_bulk
-from app import seed
+from app.routers import attachments, jobs, uam_bulk, roles
+from app import permissions, seed
 
 app = FastAPI(
     title="Pharmaceutical Equipment Access Management System",
@@ -69,6 +69,7 @@ app.include_router(meta.router)
 app.include_router(attachments.router)
 app.include_router(jobs.router)
 app.include_router(reports.router)
+app.include_router(roles.router)
 
 
 @app.on_event("startup")
@@ -82,6 +83,7 @@ def on_startup():
         try:
             if db.query(Equipment).count() == 0:
                 seed.run_seed(db)
+            permissions.ensure_defaults(db)
         finally:
             db.close()
     except Exception as e:

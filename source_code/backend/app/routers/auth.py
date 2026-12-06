@@ -9,7 +9,8 @@ from sqlalchemy.orm import Session
 
 from app import password_policy
 from app.audit import log_audit
-from app.constants import MODULE_LABELS, MODULES, ROLE_MODULES
+from app.constants import MODULE_LABELS, MODULES
+from app.permissions import allowed_modules
 from app.auth import ACCESS_TOKEN_EXPIRE_MINUTES, ALGORITHM, SECRET_KEY, Token, create_access_token, verify_password
 from app.database import get_db
 from app.deps import get_current_user, oauth2_scheme, verify_current_password
@@ -89,7 +90,7 @@ def login_for_access_token(
         claims["plant"] = plant
     # Modules opened for this session (only those the role allows)
     if form_data.modules is not None:
-        allowed = ROLE_MODULES.get(user.role, [])
+        allowed = allowed_modules(db, user.role)
         chosen = [m.strip() for m in form_data.modules.split(",") if m.strip()]
         if not chosen:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "Select at least one module")
@@ -124,7 +125,7 @@ def change_session_modules(
         claims = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
     except JWTError:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid session")
-    allowed = ROLE_MODULES.get(current_user.role, [])
+    allowed = allowed_modules(db, current_user.role)
     chosen = [m.strip() for m in payload.modules if m.strip()]
     not_allowed = [m for m in chosen if m not in allowed]
     if not chosen:
@@ -160,7 +161,7 @@ def list_login_plants(employee_id: str, db: Session = Depends(get_db)):
         return {"plants": [], "modules": []}
     return {
         "plants": user.plants_list(),
-        "modules": [{"code": m, "label": MODULE_LABELS[m]} for m in ROLE_MODULES.get(user.role, [])],
+        "modules": [{"code": m, "label": MODULE_LABELS[m]} for m in allowed_modules(db, user.role)],
     }
 
 

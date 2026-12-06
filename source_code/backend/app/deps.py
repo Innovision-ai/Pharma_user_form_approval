@@ -49,6 +49,18 @@ def require_role(*roles: str):
     return _check
 
 
+def require_permission(*keys: str):
+    """Route guard: the user's role must hold one of `keys` (Role Management screen).
+    A key may be a screen ("gxp_it.periodic_review") or one of its actions (".edit")."""
+    def _check(user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> User:
+        from app.permissions import full_label, has_permission
+        if not any(has_permission(db, user, k) for k in keys):
+            raise HTTPException(status.HTTP_403_FORBIDDEN, f"Your role does not have access to {full_label(keys[0])}")
+        return user
+
+    return _check
+
+
 def get_current_plant(
     token: str = Depends(oauth2_scheme),
 ) -> Optional[str]:

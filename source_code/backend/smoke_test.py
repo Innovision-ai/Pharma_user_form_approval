@@ -34,7 +34,7 @@ READ_ENDPOINTS = [
 # Endpoints that are role-restricted and may legitimately return 403 for some users.
 ALLOW_403 = {"/api/requests", "/api/requests/approvals", "/api/requests/it-queue",
              "/api/periodic-review", "/api/periodic-review/due", "/api/backup-schedule",
-             "/api/preventive-maintenance"}
+             "/api/preventive-maintenance", "/api/vault"}
 
 failures = []
 

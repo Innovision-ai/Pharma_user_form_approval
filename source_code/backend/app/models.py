@@ -1,7 +1,7 @@
 from datetime import datetime, date
 from typing import Optional
 
-from sqlalchemy import Boolean, Date, DateTime, Integer, LargeBinary, String, Text
+from sqlalchemy import Boolean, Date, DateTime, Integer, LargeBinary, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
@@ -376,3 +376,15 @@ class PasswordVaultEntry(Base):
     expiry_days: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     expiry_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+# ---------- Role management ----------
+
+class RolePermission(Base):
+    """One granted leaf permission (see app.permissions.CATALOG) for one role."""
+    __tablename__ = "role_permissions"
+    __table_args__ = (UniqueConstraint("role", "permission"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    role: Mapped[str] = mapped_column(String(20), index=True)
+    permission: Mapped[str] = mapped_column(String(80))

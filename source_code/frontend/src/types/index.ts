@@ -29,7 +29,13 @@ export interface User {
   /** Modules the role may open / modules opened in this session (chosen at login) */
   allowed_modules?: ModuleCode[];
   selected_modules?: ModuleCode[];
+  /** Permission keys granted to the role (Role Management), e.g. "gxp_it.periodic_review.edit" */
+  permissions?: string[];
 }
+
+export interface PermissionNode { key: string; label: string; requires?: string; children?: PermissionNode[] }
+export interface RoleColumn { code: Role; label: string; locked: boolean; users: number }
+export interface PermissionGrid { catalog: PermissionNode[]; roles: RoleColumn[]; grants: Record<string, string[]> }
 
 export type ModuleCode = "user_requests" | "folder_requests" | "master" | "gxp_it" | "reports";
 export interface LoginModule { code: ModuleCode; label: string }

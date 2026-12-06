@@ -3,16 +3,16 @@ import { NavLink } from "react-router-dom";
 import { PanelLeftClose, PanelLeftOpen, X } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
 import { cn } from "../../lib/cn";
-import { MODULE_DEFS, moduleDef, navFor, type NavItem } from "../../lib/modules";
+import { MODULE_DEFS, moduleDef, navFor, type Can, type NavItem } from "../../lib/modules";
 import type { ModuleCode, Role } from "../../types";
 
 export type { NavItem };
 
 /** Every menu entry of the modules opened in this session (workspace search). */
-export function navItemsFor(modules: ModuleCode[], role: Role): NavItem[] {
+export function navItemsFor(modules: ModuleCode[], role: Role, can: Can): NavItem[] {
   const seen = new Set<string>();
   return MODULE_DEFS.filter((m) => modules.includes(m.code))
-    .flatMap((m) => navFor(m.code, role))
+    .flatMap((m) => navFor(m.code, role, can))
     .filter((n) => (seen.has(n.to) ? false : (seen.add(n.to), true)));
 }
 
@@ -24,7 +24,7 @@ interface SidebarProps {
 }
 
 export function Sidebar({ collapsed, mobileOpen, onClose, onToggle }: SidebarProps) {
-  const { currentUser, activeModule } = useAuth();
+  const { currentUser, activeModule, can } = useAuth();
   useEffect(() => {
     const handleKey = (event: KeyboardEvent) => event.key === "Escape" && onClose();
     window.addEventListener("keydown", handleKey);
@@ -32,7 +32,7 @@ export function Sidebar({ collapsed, mobileOpen, onClose, onToggle }: SidebarPro
   }, [onClose]);
   if (!currentUser) return null;
 
-  const visibleItems = activeModule ? navFor(activeModule, currentUser.role) : [];
+  const visibleItems = activeModule ? navFor(activeModule, currentUser.role, can) : [];
 
   return (
     <>

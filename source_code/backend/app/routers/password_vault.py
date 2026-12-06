@@ -17,7 +17,8 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.constants import MODULE_GXP_IT
-from app.deps import require_module
+from app.deps import require_module, require_permission
+from app.permissions import PERM_PASSWORD_VAULT
 from app.timeutil import local_today
 from app.config import VAULT_ENCRYPTION_KEY
 from app.database import get_db
@@ -28,7 +29,7 @@ from pydantic import BaseModel, Field
 from app.schemas import VaultEntryCreate, VaultEntryOut, VaultEntryUpdate
 from app.audit import log_audit
 
-router = APIRouter(prefix="/api/vault", tags=["vault"], dependencies=[Depends(require_module(MODULE_GXP_IT))])
+router = APIRouter(prefix="/api/vault", tags=["vault"], dependencies=[Depends(require_module(MODULE_GXP_IT)), Depends(require_permission(PERM_PASSWORD_VAULT))])
 
 EXPIRY_WARN_DAYS = 10
 

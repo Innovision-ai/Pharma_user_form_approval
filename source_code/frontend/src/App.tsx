@@ -3,6 +3,8 @@ import { AuthProvider } from "./context/AuthContext";
 import { ToastProvider } from "./components/ui/Toast";
 import { AppLayout } from "./components/layout/AppLayout";
 import { RequireRole } from "./components/layout/RequireRole";
+import { RequirePermission } from "./components/layout/RequirePermission";
+import { PERM } from "./lib/permissions";
 import { LoginPage } from "./pages/LoginPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { EquipmentMasterPage } from "./pages/EquipmentMasterPage";
@@ -31,6 +33,7 @@ import { AboutPage } from "./pages/AboutPage";
 import { DeactivateAllAccessPage } from "./pages/DeactivateAllAccessPage";
 import { FolderRequestsPage } from "./pages/FolderRequestsPage";
 import { ActiveInactiveUserReportPage } from "./pages/ActiveInactiveUserReportPage";
+import { RoleManagementPage } from "./pages/RoleManagementPage";
 
 export function App() {
   return (
@@ -42,35 +45,36 @@ export function App() {
           <Route element={<AppLayout />}>
             <Route path="/dashboard" element={<DashboardPage />} />
 
-            <Route path="/equipment" element={<RequireRole roles={["ADMIN"]}><EquipmentMasterPage /></RequireRole>} />
+            <Route path="/equipment" element={<RequirePermission perm={PERM.equipmentMaster}><EquipmentMasterPage /></RequirePermission>} />
             <Route path="/equipment/:code" element={<EquipmentDetailsPage />} />
             {/* Approver Master removed: approvers are managed through user roles */}
             <Route path="/approvers" element={<Navigate to="/users" replace />} />
             <Route path="/users" element={<RequireRole roles={["ADMIN"]}><UserManagementPage /></RequireRole>} />
-            {/* Reports module (Admin only by module mapping) */}
-            <Route path="/inventory" element={<InventoryReportPage />} />
-            <Route path="/reports/user-status" element={<ActiveInactiveUserReportPage />} />
+            <Route path="/roles" element={<RequireRole roles={["ADMIN"]}><RoleManagementPage /></RequireRole>} />
+            {/* Reports module: screens granted in Role Management */}
+            <Route path="/inventory" element={<RequirePermission perm={PERM.inventoryReport}><InventoryReportPage /></RequirePermission>} />
+            <Route path="/reports/user-status" element={<RequirePermission perm={PERM.userStatusReport}><ActiveInactiveUserReportPage /></RequirePermission>} />
 
             <Route path="/requests/new" element={<RequireRole roles={["EMPLOYEE"]}><CreateRequestPage /></RequireRole>} />
             <Route path="/requests/mine" element={<RequireRole roles={["EMPLOYEE"]}><MyRequestsPage /></RequireRole>} />
             <Route path="/requests/:code" element={<RequestDetailPage />} />
 
-            <Route path="/uam/requests" element={<UAMRequestsPage />} />
+            <Route path="/uam/requests" element={<RequirePermission perm={PERM.createRequest}><UAMRequestsPage /></RequirePermission>} />
             <Route path="/uam/requests/new" element={<RequireRole roles={["EMPLOYEE", "ADMIN"]}><CreateUAMRequestPage /></RequireRole>} />
             <Route path="/uam/requests/for-others" element={<RequireRole roles={["EMPLOYEE", "ADMIN"]}><CreateUAMRequestPage key="for-others" forOthers /></RequireRole>} />
             <Route path="/uam/requests/:code" element={<UAMRequestDetailPage />} />
             <Route path="/uam/bulk/:code" element={<UAMBulkDetailPage />} />
-            <Route path="/uam/deactivate-all" element={<RequireRole roles={["EMPLOYEE", "ADMIN"]}><DeactivateAllAccessPage /></RequireRole>} />
-            <Route path="/folder-requests" element={<FolderRequestsPage />} />
+            <Route path="/uam/deactivate-all" element={<RequirePermission perm={PERM.deactivateAll}><DeactivateAllAccessPage /></RequirePermission>} />
+            <Route path="/folder-requests" element={<RequirePermission perm={PERM.folderRequest}><FolderRequestsPage /></RequirePermission>} />
 
-            <Route path="/asset-requests" element={<AssetRequestsPage />} />
+            <Route path="/asset-requests" element={<RequirePermission perm={PERM.assetManagement}><AssetRequestsPage /></RequirePermission>} />
             <Route path="/asset-requests/new" element={<RequireRole roles={["EMPLOYEE", "ADMIN", "INVENTORY_REQUESTOR"]}><CreateAssetRequestPage /></RequireRole>} />
             <Route path="/asset-requests/:code" element={<AssetRequestDetailPage />} />
 
-            <Route path="/periodic-review" element={<RequireRole roles={["IT", "ADMIN"]}><PeriodicReviewPage /></RequireRole>} />
-            <Route path="/backup-schedule" element={<RequireRole roles={["IT", "ADMIN"]}><BackupSchedulePage /></RequireRole>} />
-            <Route path="/preventive-maintenance" element={<RequireRole roles={["IT", "ADMIN"]}><PreventiveMaintenancePage /></RequireRole>} />
-            <Route path="/vault" element={<RequireRole roles={["IT", "ADMIN"]}><PasswordVaultPage /></RequireRole>} />
+            <Route path="/periodic-review" element={<RequirePermission perm={PERM.periodicReview}><PeriodicReviewPage /></RequirePermission>} />
+            <Route path="/backup-schedule" element={<RequirePermission perm={PERM.backup}><BackupSchedulePage /></RequirePermission>} />
+            <Route path="/preventive-maintenance" element={<RequirePermission perm={PERM.pm}><PreventiveMaintenancePage /></RequirePermission>} />
+            <Route path="/vault" element={<RequirePermission perm={PERM.passwordVault}><PasswordVaultPage /></RequirePermission>} />
 
             <Route path="/approvals" element={<RequireRole roles={["HOD", "QA"]}><ApprovalsPage /></RequireRole>} />
             <Route path="/it-queue" element={<RequireRole roles={["IT"]}><ITRequestsPage /></RequireRole>} />

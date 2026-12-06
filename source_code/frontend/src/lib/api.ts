@@ -117,6 +117,9 @@ export const api = {
   },
   importUsers: (users: Array<{ employee_id: string; name: string; email: string; department: string; plant: string; plants?: string[]; role: string; password?: string }>) =>
     request<{ created: string[]; skipped: string[]; errors: string[] }>("/api/users/import", { method: "POST", body: JSON.stringify({ users }) }),
+  getPermissionGrid: () => request<import("../types").PermissionGrid>("/api/roles/permissions"),
+  savePermissionGrid: (grants: Record<string, string[]>, esign: ESign) =>
+    request<import("../types").PermissionGrid & { changed: number }>("/api/roles/permissions", { method: "PUT", body: JSON.stringify({ grants, ...esign }) }),
   getUserAccess: (employee_id: string) =>
     request<import("../types").UserAccess[]>(`/api/users/${employee_id}/access`),
   /** Admin: clear a user's Google Authenticator (lost phone) */

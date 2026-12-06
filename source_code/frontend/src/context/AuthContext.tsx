@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, setToken } from "../lib/api";
+import { hasPermission } from "../lib/permissions";
 import type { ModuleCode, User } from "../types";
 
 const ACTIVE_MODULE_KEY = "pharma-active-module";
@@ -24,6 +25,8 @@ interface AuthContextValue {
   login: (username: string, password: string, plant: string, modules: ModuleCode[]) => Promise<void>;
   logout: () => void;
   refreshUser: () => Promise<void>;
+  /** Role holds this permission: a leaf ("gxp_it.periodic_review.edit"), a screen or a module (any action under it) */
+  can: (permission: string) => boolean;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
@@ -108,13 +111,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [currentUser, logout]);
 
   const plant = currentUser ? currentUser.selected_plant ?? currentUser.plant : null;
+  const can = useCallback((permission: string) => hasPermission(currentUser?.permissions, permission), [currentUser]);
   const selectedModules = currentUser?.selected_modules ?? [];
   // Fall back to the first opened module if the stored one is not open in this session
   const effectiveModule = activeModule && selectedModules.includes(activeModule) ? activeModule : selectedModules[0] ?? null;
 
   return (
     <AuthContext.Provider
-      value={{ currentUser, plant, loading, selectedModules, activeModule: effectiveModule, setActiveModule, allowedModules, openModule, login, logout, refreshUser }}
+      value={{ currentUser, plant, loading, selectedModules, activeModule: effectiveModule, setActiveModule, allowedModules, openModule, login, logout, refreshUser, can }}
     >
       {children}
     </AuthContext.Provider>

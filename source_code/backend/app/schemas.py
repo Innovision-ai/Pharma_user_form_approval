@@ -26,6 +26,8 @@ class UserOut(BaseModel):
     password_expired: bool = False
     allowed_modules: list[str] = Field(default_factory=list)
     selected_modules: list[str] = Field(default_factory=list)
+    # Granted permission keys (see app.permissions.CATALOG)
+    permissions: list[str] = Field(default_factory=list)
 
     @field_validator("plants", mode="before")
     @classmethod

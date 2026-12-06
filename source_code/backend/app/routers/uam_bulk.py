@@ -25,7 +25,8 @@ from app.constants import (
     MODULE_LABELS, MODULE_USER_REQUESTS,
 )
 from app.database import get_db
-from app.deps import get_current_plant, get_current_user, get_session_modules, module_selected
+from app.deps import get_current_plant, get_current_user, get_session_modules, module_selected, require_permission
+from app.permissions import PERM_CREATE_REQUEST
 from app.models import AuditLog, Notification, UAMBulkRequest, UAMRequest, User
 from app.numbering import next_year_code
 from app.routers.uam_requests import (
@@ -214,7 +215,7 @@ def _check_assignees(db: Session, payload: UAMBulkCreate, user: User, plant: str
 def create_bulk(
     payload: UAMBulkCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permission(PERM_CREATE_REQUEST)),
     token_plant: Optional[str] = Depends(get_current_plant),
     modules: Optional[list[str]] = Depends(get_session_modules),
 ):
